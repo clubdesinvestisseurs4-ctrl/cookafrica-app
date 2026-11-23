@@ -297,6 +297,26 @@ function removePendingCommande(queueId) {
   localStorage.setItem(PENDING_COMMANDES_KEY, JSON.stringify(list));
 }
 
+// Une commande affichée « en attente de synchro » dont la requête n'est plus dans la file ne
+// partira jamais : sans ce nettoyage, elle restait affichée pour toujours, sans aucun bouton
+// pour la retirer (2026-11-23).
+function oublierCommandesFantomes() {
+  const enFile = new Set(getOfflineQueue().map(i => i.id));
+  const list = getPendingCommandes();
+  const gardees = list.filter(c => enFile.has(c._queueId));
+  if (gardees.length !== list.length) localStorage.setItem(PENDING_COMMANDES_KEY, JSON.stringify(gardees));
+}
+
+// Retirer une commande créée hors-ligne qui n'a pas encore été envoyée : elle n'existe que sur
+// cet appareil. On la retire de la file pour qu'elle ne parte pas au retour du réseau.
+window.retirerCommandeHorsLigne = async (queueId) => {
+  if (!(await confirmDialog(t('commandes.retirer_hors_ligne_confirm'), { danger: true }))) return;
+  setOfflineQueue(getOfflineQueue().filter(i => i.id !== queueId));
+  removePendingCommande(queueId);
+  toast(t('commandes.retiree_hors_ligne'), 'warning');
+  if (state.currentPage === 'commandes-en-ligne') loadCommandesLigne(); else loadCommandes();
+};
+
 // Appelée quand une requête REST échoue (503 ou timeout). Site avec filet de secours :
 // bascule immédiate sur AWS plutôt que d'attendre que Render se réveille — le retour
 // automatique se fait via le SSE (voir startEventSource), jamais ici. Sans filet de
@@ -1188,6 +1208,32 @@ async function loadDashboard() {
 
 // ─── COMMANDES ─────────────────────────────────────────
 
+// Des commandes d'un jour précédent encore « en cours » : le tableau de bord les compte, mais
+// la page Commandes, ouverte sur aujourd'hui, ne les montrait pas — impossible de les annuler
+// ou de les servir (2026-11-23). Le bandeau les signale et ouvre la vue qui les liste toutes.
+// Le nombre vient du tableau de bord, déjà calculé et en cache côté serveur.
+async function afficherBandeauCommandesAnciennes(commandes, date, toutesActives) {
+  const el = document.getElementById('cmd-anciennes-actives');
+  if (!el) return;
+  if (toutesActives) {
+    el.innerHTML = `<i class="fas fa-history"></i> ${t('commandes.vue_toutes_actives')}
+      <button class="btn btn-secondary btn-sm" onclick="voirCommandesDuJour()">${t('commandes.revenir_jour')}</button>`;
+    el.style.display = 'flex';
+    return;
+  }
+  if (date !== today()) { el.style.display = 'none'; return; }
+  const stats = await api('/api/stats/dashboard');
+  const duJour = commandes.filter(c => c.date === today() && ['en-attente', 'en-preparation'].includes(c.statut)).length;
+  const anciennes = Math.max(0, (stats?.commandesActives ?? 0) - duJour);
+  if (anciennes === 0) { el.style.display = 'none'; return; }
+  el.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${t('commandes.anciennes_actives', { n: anciennes })}
+    <button class="btn btn-primary btn-sm" onclick="voirToutesCommandesActives()">${t('commandes.voir_anciennes')}</button>`;
+  el.style.display = 'flex';
+}
+
+window.voirToutesCommandesActives = () => { state.cmdToutesActives = true; loadCommandes(); };
+window.voirCommandesDuJour = () => { state.cmdToutesActives = false; loadCommandes(); };
+
 async function loadCommandes() {
   const dateEl = document.getElementById('filter-cmd-date');
   // Par défaut la vue se réinitialise chaque jour sur "aujourd'hui" au lieu
@@ -1196,14 +1242,21 @@ async function loadCommandes() {
 
   const statut = document.getElementById('filter-cmd-statut')?.value || '';
   const date   = dateEl?.value || '';
+  // Vue « toutes les commandes en cours, tous jours confondus » (bandeau ci-dessous).
+  const toutesActives = state.cmdToutesActives === true;
   let url = '/api/commandes?';
-  if (statut) url += `statut=${statut}&`;
-  if (date)   url += `date=${date}`;
+  if (toutesActives) url += 'actives=1';
+  else {
+    if (statut) url += `statut=${statut}&`;
+    if (date)   url += `date=${date}`;
+  }
 
   // Factures du même jour seulement (une facture porte la date de sa commande) : sans
   // période, le serveur relisait les 300 dernières factures à chaque rafraîchissement.
-  const facturesUrl = date ? `/api/factures?debut=${date}&fin=${date}` : '/api/factures';
+  const facturesUrl = date && !toutesActives ? `/api/factures?debut=${date}&fin=${date}` : '/api/factures';
+  oublierCommandesFantomes();
   const [commandesRes, factures] = await Promise.all([api(url), api(facturesUrl)]);
+  void afficherBandeauCommandesAnciennes(commandesRes || [], date, toutesActives);
   // Commandes créées hors-ligne, pas encore synchronisées : affichées tout de
   // suite (respecte le filtre statut si un filtre précis est actif).
   const pending = getPendingCommandes().filter(c => !statut || c.statut === statut);
@@ -1229,7 +1282,11 @@ async function loadCommandes() {
         <td data-label="${t('commandes.th_total')}"><strong>${fmt(c.total)}</strong></td>
         <td data-label="${t('commandes.th_table')}" style="color:var(--gray);font-size:.82rem">—</td>
         <td data-label="${t('common.status')}"><span class="badge-pending-sync"><i class="fas fa-cloud-upload-alt"></i> ${t('commandes.hors_ligne_sync')}</span></td>
-        <td data-label="${t('common.actions')}">—</td>
+        <td data-label="${t('common.actions')}">
+          <button class="btn btn-secondary btn-sm" onclick="retirerCommandeHorsLigne('${c._queueId}')" title="${t('commandes.retirer_hors_ligne_titre')}">
+            <i class="fas fa-trash"></i> ${t('commandes.retirer_hors_ligne')}
+          </button>
+        </td>
       </tr>`;
     }
     const alreadyFactured = state.factures.some(f => f.commandeId === c.id);
@@ -1374,7 +1431,7 @@ async function annulerCommande(id, numero) {
   const res = await api(`/api/commandes/${id}`, { method: 'DELETE' });
   if (res?.message) {
     toast(res.factureSupprimee ? t('commandes.annulee_facture_del') : t('commandes.annulee'), 'warning');
-    loadCommandes();
+    if (state.currentPage === 'commandes-en-ligne') loadCommandesLigne(); else loadCommandes();
   }
 }
 
@@ -1754,12 +1811,19 @@ async function loadCommandesLigne() {
         <td data-label="${t('commandes.th_articles')}" style="font-size:.82rem">${items}</td>
         <td data-label="${t('commandes.th_total')}"><strong>${fmt(c.total)}</strong></td>
         <td data-label="${t('common.status')}"><span class="badge-pending-sync"><i class="fas fa-cloud-upload-alt"></i> ${t('commandes.hors_ligne_sync')}</span></td>
-        <td data-label="${t('common.actions')}">—</td>
+        <td data-label="${t('common.actions')}">
+          <button class="btn btn-secondary btn-sm" onclick="retirerCommandeHorsLigne('${c._queueId}')" title="${t('commandes.retirer_hors_ligne_titre')}">
+            <i class="fas fa-trash"></i> ${t('commandes.retirer_hors_ligne')}
+          </button>
+        </td>
       </tr>`;
     }
     const alreadyFactured = state.factures.some(f => f.commandeId === c.id);
     const canEdit    = !alreadyFactured && !['annulee', 'servie'].includes(c.statut);
     const canFacture = !alreadyFactured && c.statut === 'en-preparation';
+    // Annuler une commande en ligne : rien ne le permettait sur cette page, et elle restait
+    // « en cours » pour toujours une fois le jour passé (CMD-1304, 1317, 1318, novembre 2026).
+    const canCancel  = state.user?.role === 'admin' && !['annulee', 'servie'].includes(c.statut);
     const nomClient = c.commandeClient ? `${escapeHtml(c.clientPrenom || '')} ${escapeHtml(c.clientNom || '')}`.trim() : '';
     return `
     <tr>
@@ -1781,6 +1845,9 @@ async function loadCommandesLigne() {
         </button>` : ''}
         ${canFacture ? `<button class="btn btn-accent btn-sm" onclick="openNewFactureForCmd('${c.id}')">
           <i class="fas fa-receipt"></i> ${t('commandes.facturer_btn')}
+        </button>` : ''}
+        ${canCancel ? `<button class="btn btn-danger btn-sm" onclick="annulerCommande('${c.id}','${c.numero}')" title="${t('commandes.annuler_titre')}">
+          <i class="fas fa-times"></i>
         </button>` : ''}
       </td>
     </tr>`;
@@ -4715,7 +4782,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   editcmdPicker = setupMenuSearchPicker('editcmd-search-wrapper', 'editcmd-menu-search', 'editcmd-menu-clear', 'editcmd-menu-dropdown', addToEditCommande, { ouvrirAuFocus: false });
 
   document.getElementById('btn-save-commande').addEventListener('click', saveCommande);
-  document.getElementById('btn-filter-cmd').addEventListener('click', loadCommandes);
+  document.getElementById('btn-filter-cmd').addEventListener('click', () => { state.cmdToutesActives = false; loadCommandes(); });
   document.getElementById('btn-editcmd-save').addEventListener('click', saveEditCommande);
   bindModeToggle('cmd-mode-toggle', (mode) => {
     state.panierMode = { mode, manuel: true };

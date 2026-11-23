@@ -30,6 +30,16 @@ function invalidate() {
 router.get('/', authenticateToken, async (req, res) => {
   try {
     const { statut, date, debut, fin, source } = req.query;
+    // Toutes les commandes encore en cours, quel que soit leur jour (2026-11-23) : une commande
+    // restée « en cours » depuis un jour précédent apparaissait au tableau de bord, mais jamais
+    // dans la page Commandes, filtrée sur aujourd'hui — impossible de l'annuler ou de la servir.
+    // Petite requête sur l'index du statut, faite seulement quand on demande cette vue.
+    if (req.query.actives === '1') {
+      const snap = await db.collection('commandes')
+        .where('statut', 'in', ['en-attente', 'en-preparation']).get();
+      return res.json(snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))));
+    }
 
     // Un jour (vue par défaut, relue à chaque événement SSE pendant le service) ou une
     // période : filtre Firestore sur `date`, on ne lit que les commandes concernées. Les
