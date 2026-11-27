@@ -3,6 +3,7 @@ const { db } = require('../firebase-admin');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const cache = require('../utils/cache');
 const { menuEnCache } = require('../utils/listes');
+const { validerTypeBoisson } = require('../utils/typesBoisson');
 
 const router = express.Router();
 
@@ -28,7 +29,11 @@ router.post('/', authenticateToken, requireRole('admin'), async (req, res) => {
     if (!nom || prix === undefined) {
       return res.status(400).json({ error: 'Nom et prix sont requis' });
     }
+    const typeBoisson = validerTypeBoisson(req.body.typeBoisson);
+    if (typeBoisson.error) return res.status(400).json({ error: typeBoisson.error });
     const data = {
+      // Type de boisson (eau, jus, vin…) pour le rapport ; null = déduit du nom.
+      typeBoisson: typeBoisson.value ?? null,
       nom: nom.trim(),
       categorie: categorie || 'Plats',
       prix: Number(prix),
@@ -57,6 +62,9 @@ router.put('/:id', authenticateToken, requireRole('admin'), async (req, res) => 
     delete update.id;
     if (update.prix !== undefined) update.prix = Number(update.prix);
     if (update.enLigne !== undefined) update.enLigne = update.enLigne !== false;
+    const typeBoisson = validerTypeBoisson(update.typeBoisson);
+    if (typeBoisson.error) return res.status(400).json({ error: typeBoisson.error });
+    if (!typeBoisson.absent) update.typeBoisson = typeBoisson.value;
     await db.collection('menu').doc(req.params.id).update(update);
     invalidate();
     res.json({ id: req.params.id, ...update });

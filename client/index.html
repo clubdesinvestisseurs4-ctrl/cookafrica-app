@@ -477,6 +477,32 @@
           </table>
         </div>
 
+        <!-- Boissons par type (eau, jus, vin…) : total de la période et jour par jour -->
+        <h2 class="rapport-section-title"><i class="fas fa-wine-bottle"></i> <span data-i18n="boissons.titre">Boissons par type</span></h2>
+        <p class="rapport-section-hint" data-i18n="boissons.hint">Toutes les factures de la période (payées et partielles). Le type d'une boisson se règle dans Menu → modifier la boisson.</p>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr>
+              <th data-i18n="boissons.th_type">Type</th><th data-i18n="boissons.th_qte">Quantité</th>
+              <th data-i18n="boissons.th_montant">Montant</th><th data-i18n="boissons.th_part">Part du montant</th>
+              <th data-i18n="boissons.th_articles">Boissons vendues</th>
+            </tr></thead>
+            <tbody id="boissons-types-tbody">
+              <tr><td colspan="5" style="text-align:center;color:var(--gray);padding:24px" data-i18n="rapports.generer_hint">Cliquez sur "Générer" pour afficher les données</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrapper" style="margin-top:16px">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border)">
+            <h3 style="font-size:.95rem;font-weight:700;color:var(--dark)"><i class="fas fa-calendar-day"></i> <span data-i18n="boissons.par_jour">Jour par jour (quantités vendues)</span></h3>
+          </div>
+          <div style="overflow-x:auto">
+            <table class="data-table" id="boissons-jours-table">
+              <tbody><tr><td style="text-align:center;color:var(--gray);padding:24px" data-i18n="rapports.generer_hint">Cliquez sur "Générer" pour afficher les données</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
         <h2 class="rapport-section-title"><i class="fas fa-chart-bar"></i> <span data-i18n="rapports.autres_stats">Ventes</span></h2>
         <div class="rapports-grid">
           <div class="rapport-card">
@@ -1115,6 +1141,10 @@
         <div class="form-group">
           <label data-i18n="modal.plat_description">Description</label>
           <input type="text" id="plat-description" placeholder="Description courte du plat" data-i18n-placeholder="modal.plat_description_placeholder">
+        </div>
+        <div class="form-group" id="plat-type-boisson-group" style="display:none">
+          <label data-i18n="boissons.type_label">Type de boisson (pour le rapport)</label>
+          <select id="plat-type-boisson"></select>
         </div>
         <div class="form-group">
           <label data-i18n="modal.plat_en_ligne">Visible sur la page de commande client</label>

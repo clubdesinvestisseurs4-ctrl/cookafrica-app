@@ -8,6 +8,7 @@ const {
 } = require('../utils/bilan');
 
 const { listeParPeriode, menuEnCache } = require('../utils/listes');
+const { boissonsParType } = require('../utils/typesBoisson');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -221,6 +222,9 @@ router.get('/rapport', authenticateToken, async (req, res) => {
       topBoissons: topVentes(boissonsVentes),
       ventesDetail,
       modeConsommation: { ...consommation, parJour, parSemaine, parMois },
+      // Boissons par type (eau, jus, vin…), au total et jour par jour : mêmes factures que le
+      // reste du rapport (bons cuisine/bar exclus).
+      boissonsParType: boissonsParType({ factures: ventes, menu, debut, fin }),
       // Type de consommation de chaque facture (celui de sa commande) : sert à l'export.
       factures: factures.sort((a, b) => (b.date > a.date ? 1 : -1)).map(f => ({
         ...f,

@@ -2604,6 +2604,25 @@ function printFacture() {
 
 // ─── MENU ──────────────────────────────────────────────
 
+// Types de boisson du rapport (même liste que server/utils/typesBoisson.js). Une boisson sans
+// type choisi est classée d'après son nom par le serveur.
+const TYPES_BOISSON = ['eau', 'jus', 'soda', 'biere', 'vin', 'champagne', 'spiritueux', 'chaud', 'autre'];
+const labelTypeBoisson = (type) => t(`boissons.type.${type}`);
+
+// Le choix du type n'a de sens que pour une boisson : affiché seulement pour cette catégorie.
+function syncChampTypeBoisson() {
+  const estBoisson = document.getElementById('plat-categorie').value === 'Boissons';
+  document.getElementById('plat-type-boisson-group').style.display = estBoisson ? '' : 'none';
+}
+
+function remplirTypesBoisson(valeur) {
+  const sel = document.getElementById('plat-type-boisson');
+  sel.innerHTML = `<option value="">${escapeHtml(t('boissons.type_auto'))}</option>` +
+    TYPES_BOISSON.map(ty => `<option value="${ty}">${escapeHtml(labelTypeBoisson(ty))}</option>`).join('');
+  sel.value = valeur || '';
+  syncChampTypeBoisson();
+}
+
 async function loadMenu() {
   showLoader();
   const menu = await api('/api/menu');
@@ -2647,7 +2666,7 @@ function renderMenu(menu) {
 
   grid.innerHTML = filtered.map(m => `
     <div class="menu-card ${m.disponible ? '' : 'indisponible'}">
-      <div class="menu-card-cat">${m.categorie}</div>
+      <div class="menu-card-cat">${m.categorie}${m.categorie === 'Boissons' && m.typeBoisson ? ` · ${escapeHtml(labelTypeBoisson(m.typeBoisson))}` : ''}</div>
       <div class="menu-card-nom">${m.nom}</div>
       <div class="menu-card-desc">${m.description || ''}</div>
       <div class="menu-card-footer">
@@ -2680,6 +2699,7 @@ window.editPlat = (id) => {
   document.getElementById('plat-disponible').value  = String(m.disponible);
   document.getElementById('plat-description').value = m.description || '';
   document.getElementById('plat-en-ligne').value    = String(m.enLigne !== false);
+  remplirTypesBoisson(m.typeBoisson);
   const jours = m.joursDisponibles || [];
   document.querySelectorAll('.plat-jour').forEach(cb => { cb.checked = jours.includes(cb.value); });
   openModal('plat');
@@ -2689,6 +2709,7 @@ function openNewPlat() {
   document.getElementById('modal-plat-title').textContent = t('menu.nouveau_plat_titre');
   document.getElementById('form-plat').reset();
   document.getElementById('plat-id').value = '';
+  remplirTypesBoisson('');
   openModal('plat');
 }
 
@@ -2702,6 +2723,9 @@ async function savePlat() {
     description: document.getElementById('plat-description').value.trim(),
     enLigne:     document.getElementById('plat-en-ligne').value === 'true',
     joursDisponibles: [...document.querySelectorAll('.plat-jour:checked')].map(cb => cb.value),
+    // Hors boissons : pas de type (null) ; '' = automatique, d'après le nom.
+    typeBoisson: document.getElementById('plat-categorie').value === 'Boissons'
+      ? (document.getElementById('plat-type-boisson').value || null) : null,
   };
   if (!body.nom || !body.prix) { toast(t('menu.nom_prix_requis'), 'warning'); return; }
 
@@ -3246,6 +3270,7 @@ async function loadRapport() {
       `<tr><td colspan="6" style="text-align:center;color:var(--gray);padding:20px">${t('bilan.periode_requise')}</td></tr>`;
   }
   if (data.modeConsommation) renderModeStats(data.modeConsommation);
+  renderBoissonsParType(data.boissonsParType);
 
   document.getElementById('rapp-nombre').textContent = data.nombre ?? '—';
   document.getElementById('rapp-ca').textContent     = fmt(data.total);
@@ -3339,6 +3364,54 @@ async function loadRapport() {
     </tr>`).join('');
 }
 
+// Types ayant au moins une vente sur la période, dans l'ordre fixe (eau, jus, soda…).
+const typesVendus = (bpt) => (bpt?.types || []).filter(ty => ty.quantite > 0);
+
+// Boissons par type : un tableau des totaux de la période (avec les boissons de chaque type),
+// puis un tableau jour par jour avec une colonne de quantités par type vendu.
+function renderBoissonsParType(bpt) {
+  const tbody = document.getElementById('boissons-types-tbody');
+  const tableJours = document.getElementById('boissons-jours-table');
+  const types = typesVendus(bpt);
+  if (!types.length) {
+    const vide = `<tr><td colspan="5" style="text-align:center;color:var(--gray);padding:20px">${t('boissons.aucune')}</td></tr>`;
+    tbody.innerHTML = vide;
+    tableJours.innerHTML = `<tbody>${vide}</tbody>`;
+    return;
+  }
+
+  const totalMontant = bpt.totaux.total || 0;
+  const pct = (v) => (totalMontant ? Math.round(v * 100 / totalMontant) : 0);
+  tbody.innerHTML = types.map(ty => `
+    <tr>
+      <td data-label="${t('boissons.th_type')}"><strong>${escapeHtml(labelTypeBoisson(ty.type))}</strong></td>
+      <td data-label="${t('boissons.th_qte')}">${ty.quantite}</td>
+      <td data-label="${t('boissons.th_montant')}"><strong>${fmt(ty.total)}</strong></td>
+      <td data-label="${t('boissons.th_part')}">${pct(ty.total)} %</td>
+      <td data-label="${t('boissons.th_articles')}" style="font-size:.8rem;color:var(--gray)">${
+        ty.articles.map(a => `${escapeHtml(a.nom)} ×${a.quantite}`).join(', ')}</td>
+    </tr>`).join('') + `
+    <tr style="font-weight:700">
+      <td data-label="${t('boissons.th_type')}">${t('boissons.total')}</td>
+      <td data-label="${t('boissons.th_qte')}">${bpt.totaux.quantite}</td>
+      <td data-label="${t('boissons.th_montant')}">${fmt(totalMontant)}</td>
+      <td data-label="${t('boissons.th_part')}">100 %</td><td></td>
+    </tr>`;
+
+  const jours = bpt.parJour || [];
+  const qte = (j, type) => j.parType[type]?.quantite || '';
+  tableJours.innerHTML = `
+    <thead><tr><th>${t('common.date')}</th>${types.map(ty => `<th>${escapeHtml(labelTypeBoisson(ty.type))}</th>`).join('')}
+      <th>${t('boissons.total')}</th><th>${t('boissons.th_montant_jour')}</th></tr></thead>
+    <tbody>${jours.map(j => `<tr${j.quantite ? '' : ' style="color:var(--gray)"'}>
+      <td data-label="${t('common.date')}">${fmtDateOnly(j.date)}</td>
+      ${types.map(ty => `<td data-label="${escapeHtml(labelTypeBoisson(ty.type))}">${qte(j, ty.type)}</td>`).join('')}
+      <td data-label="${t('boissons.total')}"><strong>${j.quantite || ''}</strong></td>
+      <td data-label="${t('boissons.th_montant_jour')}">${j.total ? fmt(j.total) : ''}</td></tr>`).join('')}</tbody>
+    <tfoot><tr style="font-weight:700"><td>${t('export.total')}</td>${types.map(ty => `<td>${ty.quantite}</td>`).join('')}
+      <td>${bpt.totaux.quantite}</td><td>${fmt(totalMontant)}</td></tr></tfoot>`;
+}
+
 // Export complet de la période affichée, en un seul fichier ouvrable dans Excel : bilan
 // (entrées − dépenses), sur place / à emporter, bilan par jour, dépenses (liste et par
 // catégorie), détail par article, puis les factures. Les montants sont des nombres bruts
@@ -3422,6 +3495,24 @@ async function exportCSV() {
       t('modestats.th_qte_a_emporter'), t('modestats.th_ca_a_emporter')]);
     mc.detailArticles.forEach(a => rows.push([a.nom, a.categorie,
       a['sur-place'].quantite, a['sur-place'].total, a['a-emporter'].quantite, a['a-emporter'].total]));
+  }
+
+  const bpt = data.boissonsParType;
+  const typesB = typesVendus(bpt);
+  if (typesB.length) {
+    section(t('boissons.titre'));
+    rows.push([t('boissons.th_type'), t('boissons.th_qte'), `${t('boissons.th_montant')} (${devise})`]);
+    typesB.forEach(ty => rows.push([labelTypeBoisson(ty.type), ty.quantite, ty.total]));
+    rows.push([t('boissons.total'), bpt.totaux.quantite, bpt.totaux.total]);
+
+    section(`${t('boissons.titre')} — ${t('boissons.th_articles')}`);
+    rows.push([t('boissons.th_type'), t('rapports.th_article'), t('boissons.th_qte'), `${t('boissons.th_montant')} (${devise})`]);
+    typesB.forEach(ty => ty.articles.forEach(a => rows.push([labelTypeBoisson(ty.type), a.nom, a.quantite, a.total])));
+
+    section(`${t('boissons.titre')} — ${t('boissons.par_jour')}`);
+    rows.push([t('common.date'), ...typesB.map(ty => labelTypeBoisson(ty.type)), t('boissons.total'), `${t('boissons.th_montant_jour')} (${devise})`]);
+    (bpt.parJour || []).forEach(j => rows.push([j.date, ...typesB.map(ty => j.parType[ty.type]?.quantite || 0), j.quantite, j.total]));
+    rows.push([t('export.total'), ...typesB.map(ty => ty.quantite), bpt.totaux.quantite, bpt.totaux.total]);
   }
 
   section(t('export.factures'));
@@ -3526,6 +3617,17 @@ async function exportPDF() {
     </table>
     <p class="note">${e(t('export.nb_depenses'))} : ${n(b.nbDepenses)}</p>`;
 
+  const bpt = r.data.boissonsParType;
+  const typesB = typesVendus(bpt);
+  const boissons = typesB.length ? `
+    <h2>4. ${e(t('boissons.titre'))}</h2>
+    <table class="etroit">
+      <thead><tr><th>${e(t('boissons.th_type'))}</th><th class="n">${e(t('boissons.th_qte'))}</th><th class="n">${e(t('boissons.th_montant'))}</th></tr></thead>
+      <tbody>${typesB.map(ty => `<tr><td>${e(labelTypeBoisson(ty.type))}</td><td class="n">${n(ty.quantite)}</td><td class="n">${n(ty.total)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>${e(t('boissons.total'))}</td><td class="n">${n(bpt.totaux.quantite)}</td><td class="n">${n(bpt.totaux.total)}</td></tr></tfoot>
+    </table>
+    <p class="note">${e(t('boissons.hint'))}</p>` : '';
+
   w.document.open();
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${e(t('export.titre'))} ${e(debut)} – ${e(fin)}</title>
     <style>
@@ -3558,7 +3660,7 @@ async function exportPDF() {
     </style></head><body>
     <header><div><h1>${e(t('export.titre'))}</h1><div>${e(t('export.pdf_montants_en', { devise }))}</div></div>
       <div class="meta">${e(t('export.periode'))} : <b>${e(periode)}</b><br>${e(t('export.genere_le'))} ${e(new Date().toLocaleString(SITE.currency.locale))}</div></header>
-    ${recettes}${lignesDep}${point}
+    ${recettes}${lignesDep}${point}${boissons}
     <footer>${e(t('export.pdf_pied'))}</footer>
     </body></html>`);
   w.document.close();
@@ -4850,6 +4952,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-load-rapport').addEventListener('click', loadRapport);
   document.getElementById('btn-export-csv').addEventListener('click', exportCSV);
   document.getElementById('btn-export-pdf').addEventListener('click', exportPDF);
+  document.getElementById('plat-categorie').addEventListener('change', syncChampTypeBoisson);
 
   // ── Sessions ──
   document.getElementById('btn-filter-sessions').addEventListener('click', loadSessions);
