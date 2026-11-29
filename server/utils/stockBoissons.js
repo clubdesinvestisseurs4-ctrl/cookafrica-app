@@ -14,6 +14,8 @@
 // sont ignorés par le calcul s'il en restait.
 // Logique pure, testée dans test/stock-boissons.test.js.
 
+const { TYPES_BOISSON, typeDeMenu } = require('./typesBoisson');
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MOTIFS = {
   entree: ['achat', 'correction'],
@@ -67,9 +69,9 @@ const ordreDuJour = (m) => (m.sens === 'comptage' ? 1 : 0);
 // calcule depuis le premier).
 function calculerEtat({ boissons, mouvements, debut, fin }) {
   const lignes = new Map(boissons.map(b => [b.id, {
-    menuItemId: b.id, nom: b.nom, prix: Number(b.prix) || 0,
+    menuItemId: b.id, nom: b.nom, prix: Number(b.prix) || 0, type: typeDeMenu(b),
     stockDebut: 0, entrees: 0, sortiesVente: 0, sortiesAutres: 0, ecart: 0,
-    stock: 0, dernierComptage: null, compteLe: null,
+    stock: 0, dernierComptage: null, compteLe: null, prixAchat: null,
   }]));
   const actifs = (mouvements || []).filter(m => actif(m, fin)).sort((a, b) =>
     a.date.localeCompare(b.date) || ordreDuJour(a) - ordreDuJour(b)
@@ -87,6 +89,8 @@ function calculerEtat({ boissons, mouvements, debut, fin }) {
       if (!r) continue; // boisson retirée du menu depuis
       if (m.sens === 'entree') {
         r.stock += l.quantite;
+        // Dernier prix d'achat connu à la date de fin : sert à valoriser le stock au coût.
+        if (l.prixAchat !== null && l.prixAchat !== undefined && Number(l.prixAchat) >= 0) r.prixAchat = Number(l.prixAchat);
         if (dansPeriode) r.entrees += l.quantite;
       } else if (m.sens === 'sortie') {
         r.stock -= l.quantite;
@@ -108,15 +112,34 @@ function calculerEtat({ boissons, mouvements, debut, fin }) {
     ...r,
     stockFin: r.stock,
     valeurStock: Math.max(0, r.stock) * r.prix,
+    // Au coût : seulement si un prix d'achat a été saisi pour cette boisson (sinon null).
+    valeurAchat: r.prixAchat === null ? null : Math.max(0, r.stock) * r.prixAchat,
     valeurVentes: r.sortiesVente * r.prix,
   })).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
-  const somme = (k) => resultat.reduce((s, r) => s + r[k], 0);
+  const somme = (k) => resultat.reduce((s, r) => s + (r[k] || 0), 0);
+
+  // Stock restant regroupé par type (eau, jus, vin, boissons chaudes…), dans l'ordre des types.
+  const parType = TYPES_BOISSON.map(type => {
+    const ls = resultat.filter(r => r.type === type);
+    return {
+      type,
+      references: ls.length,
+      bouteilles: ls.reduce((s, r) => s + Math.max(0, r.stockFin), 0),
+      valeurStock: ls.reduce((s, r) => s + r.valeurStock, 0),
+      valeurAchat: ls.reduce((s, r) => s + (r.valeurAchat || 0), 0),
+      sansPrixAchat: ls.filter(r => r.valeurAchat === null && r.stockFin > 0).length,
+    };
+  }).filter(t => t.references);
+
   return {
     debut, fin,
     lignes: resultat,
+    parType,
     totaux: {
       bouteillesEnStock: resultat.reduce((s, r) => s + Math.max(0, r.stockFin), 0),
       valeurStock: somme('valeurStock'),
+      valeurAchat: somme('valeurAchat'),
+      sansPrixAchat: resultat.filter(r => r.valeurAchat === null && r.stockFin > 0).length,
       entrees: somme('entrees'),
       sortiesVente: somme('sortiesVente'),
       valeurVentes: somme('valeurVentes'),

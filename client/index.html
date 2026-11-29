@@ -628,12 +628,15 @@
           <button class="btn btn-primary" id="btn-sb-entree"><i class="fas fa-arrow-down"></i> Entrée de stock</button>
           <button class="btn btn-primary" id="btn-sb-sortie" style="background:#b45309;border-color:#b45309"><i class="fas fa-arrow-up"></i> Sorties du soir</button>
           <button class="btn btn-secondary" id="btn-sb-comptage"><i class="fas fa-clipboard-check"></i> Comptage du soir</button>
+          <button class="btn btn-secondary" id="btn-sb-csv" title="Stock restant et valorisation, ouvrable dans Excel"><i class="fas fa-file-csv"></i> Export Excel</button>
+          <button class="btn btn-secondary" id="btn-sb-pdf" title="État du stock et valorisation, en PDF"><i class="fas fa-file-pdf"></i> Export PDF</button>
         </div>
         <div class="rapports-grid">
           <div class="rapport-card">
             <h3><i class="fas fa-coins"></i> Valeur du stock</h3>
             <div class="kpi-value-big" id="sb-valeur">—</div>
             <div class="kpi-label-sm" id="sb-bouteilles">au prix de vente du menu</div>
+            <div class="kpi-label-sm" id="sb-valeur-achat" style="margin-top:6px"></div>
           </div>
           <div class="rapport-card">
             <h3><i class="fas fa-exchange-alt"></i> Sur la période</h3>

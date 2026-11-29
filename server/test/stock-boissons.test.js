@@ -47,6 +47,24 @@ test('état : stock de départ, entrées, ventes saisies le soir, valeur au prix
   assert.strictEqual(e.totaux.bouteillesEnStock, 75);
 });
 
+test('valorisation : au prix de vente, au dernier prix d\'achat connu, et par type de boisson', () => {
+  const avecThe = [...boissons, { id: 'the', nom: 'Thé à la menthe', prix: 1000, categorie: 'Boissons' }];
+  const mouvements = [
+    { date: '2026-11-01', sens: 'entree', motif: 'achat', lignes: [{ menuItemId: 'coca', quantite: 10, prixAchat: 800 }, { menuItemId: 'heineken', quantite: 5 }, { menuItemId: 'the', quantite: 20, prixAchat: 200 }] },
+    { date: '2026-11-03', sens: 'entree', motif: 'achat', lignes: [{ menuItemId: 'coca', quantite: 10, prixAchat: 900 }] },
+    { date: '2026-11-04', sens: 'sortie', motif: 'vente', lignes: [{ menuItemId: 'coca', quantite: 5 }] },
+    { date: '2026-11-30', sens: 'entree', motif: 'achat', lignes: [{ menuItemId: 'coca', quantite: 1, prixAchat: 5000 }] }, // après la fin : ignoré
+  ];
+  const e = calculerEtat({ boissons: avecThe, mouvements, debut: '2026-11-01', fin: '2026-11-10' });
+  const coca = e.lignes.find(l => l.menuItemId === 'coca');
+  assert.deepStrictEqual([coca.type, coca.stockFin, coca.prixAchat, coca.valeurAchat], ['soda', 15, 900, 15 * 900]);
+  assert.strictEqual(e.lignes.find(l => l.menuItemId === 'heineken').valeurAchat, null); // pas de prix d'achat saisi
+  assert.strictEqual(e.totaux.valeurAchat, 15 * 900 + 20 * 200);
+  assert.strictEqual(e.totaux.sansPrixAchat, 1);
+  assert.deepStrictEqual(e.parType.map(t => [t.type, t.bouteilles, t.valeurStock]),
+    [['soda', 15, 15 * 2000], ['biere', 5, 5 * 2500], ['chaud', 20, 20 * 1000]]);
+});
+
 test('comptage du soir : fixe le stock réel, l\'écart avec le stock attendu est affiché', () => {
   const mouvements = [
     { date: '2026-11-12', sens: 'entree', motif: 'achat', lignes: [{ menuItemId: 'coca', quantite: 24 }] },

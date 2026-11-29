@@ -3740,6 +3740,8 @@ async function loadStockBoissons() {
   const tt = etat.totaux;
   document.getElementById('sb-valeur').textContent = fmt(tt.valeurStock);
   document.getElementById('sb-bouteilles').textContent = `${tt.bouteillesEnStock} bouteille(s) en stock, au prix de vente du menu`;
+  document.getElementById('sb-valeur-achat').textContent = tt.valeurAchat
+    ? `Au prix d'achat : ${fmt(tt.valeurAchat)}${tt.sansPrixAchat ? ` (${tt.sansPrixAchat} boisson(s) sans prix d'achat saisi)` : ''}` : '';
   const rouge = 'var(--danger)', vert = 'var(--success, #15803d)';
   document.getElementById('sb-controle').innerHTML = `
     <li><span>Entrées (livraisons)</span><strong>${tt.entrees}</strong></li>
@@ -3897,6 +3899,170 @@ async function enregistrerMouvementStock() {
   loadStockBoissons();
 }
 
+// ─── Export du stock boissons (Excel / PDF) ───
+// Ce qui reste à vendre et ce que ça vaut, à la date de fin de la période affichée :
+// au prix de vente du menu, et au dernier prix d'achat saisi (quand il y en a un).
+// Seules les boissons avec du stock ou un mouvement sont listées (comme à l'écran par défaut).
+function sbLignesExport() {
+  const e = sbEtat.etat;
+  const actives = (e?.lignes || []).filter(l => l.stockDebut || l.entrees || l.sortiesVente || l.sortiesAutres || l.stockFin || l.dernierComptage);
+  return TYPES_BOISSON.map(type => ({ type, lignes: actives.filter(l => l.type === type) })).filter(g => g.lignes.length);
+}
+
+async function sbAssurerEtat() {
+  const [debut, fin] = sbPeriode();
+  if (!sbEtat.etat || sbEtat.etat.debut !== debut || sbEtat.etat.fin !== fin) await loadStockBoissons();
+  return sbEtat.etat;
+}
+
+async function exportStockBoissonsCSV() {
+  const e = await sbAssurerEtat();
+  if (!e) return;
+  const tt = e.totaux;
+  const devise = SITE.currency.label;
+  const rows = [
+    ['ÉTAT DU STOCK BOISSONS — COOK AFRICA'],
+    ['Période', `du ${fmtDateOnly(e.debut)} au ${fmtDateOnly(e.fin)}`],
+    ['Stock arrêté au', fmtDateOnly(e.fin)],
+    ['Généré le', new Date().toLocaleString('fr-FR')],
+    [],
+    ['VALORISATION'],
+    ['Bouteilles / unités en stock', tt.bouteillesEnStock],
+    [`Valeur au prix de vente (${devise})`, tt.valeurStock],
+    [`Valeur au prix d'achat (${devise})`, tt.valeurAchat],
+    ["Boissons en stock sans prix d'achat saisi", tt.sansPrixAchat],
+    ['Entrées sur la période', tt.entrees],
+    ['Vendues sur la période', tt.sortiesVente],
+    ['Casse, offerts, pertes', tt.sortiesAutres],
+    ['Écart aux comptages (manquantes)', tt.ecart],
+    [],
+    ['PAR TYPE DE BOISSON'],
+    ['Type', 'Références', 'En stock', `Valeur prix de vente (${devise})`, `Valeur prix d'achat (${devise})`],
+    ...(e.parType || []).filter(p => p.bouteilles || p.valeurStock).map(p => [labelTypeBoisson(p.type), p.references, p.bouteilles, p.valeurStock, p.valeurAchat]),
+    ['Total', '', tt.bouteillesEnStock, tt.valeurStock, tt.valeurAchat],
+    [],
+    ['DÉTAIL PAR BOISSON'],
+    ['Type', 'Boisson', `Prix de vente (${devise})`, 'Stock début', 'Entrées', 'Vendues', 'Autres sorties', 'Écart comptage',
+      'Stock restant', 'Dernier comptage', `Prix d'achat (${devise})`, `Valeur prix de vente (${devise})`, `Valeur prix d'achat (${devise})`],
+  ];
+  sbLignesExport().forEach(g => g.lignes.forEach(l => rows.push([
+    labelTypeBoisson(g.type), l.nom, l.prix, l.stockDebut, l.entrees, l.sortiesVente, l.sortiesAutres, l.ecart,
+    l.stockFin, l.dernierComptage || '', l.prixAchat ?? '', l.valeurStock, l.valeurAchat ?? '',
+  ])));
+  const cellule = (v) => typeof v === 'number' ? String(v) : `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = rows.map(l => l.map(cellule).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  Object.assign(document.createElement('a'), { href: url, download: `stock-boissons-cookafrica-${e.fin}.csv` }).click();
+  URL.revokeObjectURL(url);
+}
+
+async function exportStockBoissonsPDF() {
+  // Fenêtre ouverte tout de suite (avant l'appel réseau) : sinon le navigateur la bloque.
+  const w = window.open('', '_blank');
+  if (!w) { toast(t('export.pdf_popup_bloquee'), 'warning'); return; }
+  w.document.write('<p style="font-family:sans-serif">…</p>');
+  const e = await sbAssurerEtat();
+  if (!e) { w.close(); return; }
+  const tt = e.totaux;
+  const esc = escapeHtml;
+  const n = (v) => Number(v || 0).toLocaleString(SITE.currency.locale);
+  const nv = (v) => (v === null || v === undefined ? '—' : n(v));
+  const devise = SITE.currency.label;
+  const groupes = sbLignesExport();
+  const parType = (e.parType || []).filter(p => p.bouteilles || p.valeurStock);
+
+  const resume = `
+    <table class="etroit point">
+      <tbody>
+        <tr><td>Bouteilles / unités en stock au ${esc(fmtDateOnly(e.fin))}</td><td class="n">${n(tt.bouteillesEnStock)}</td></tr>
+        <tr><td>Valeur au prix de vente du menu</td><td class="n"><b>${n(tt.valeurStock)} ${esc(devise)}</b></td></tr>
+        <tr><td>Valeur au prix d'achat${tt.sansPrixAchat ? ` <small>(${tt.sansPrixAchat} boisson(s) sans prix d'achat saisi, non comptées)</small>` : ''}</td><td class="n"><b>${n(tt.valeurAchat)} ${esc(devise)}</b></td></tr>
+      </tbody>
+    </table>
+    <table class="etroit">
+      <thead><tr><th>Sur la période</th><th class="n">Quantité</th></tr></thead>
+      <tbody>
+        <tr><td>Entrées (livraisons)</td><td class="n">${n(tt.entrees)}</td></tr>
+        <tr><td>Vendues (saisies le soir)</td><td class="n">${n(tt.sortiesVente)} · ${n(tt.valeurVentes)} ${esc(devise)}</td></tr>
+        <tr><td>Casse, offerts, pertes</td><td class="n">${n(tt.sortiesAutres)}</td></tr>
+        <tr><td>Écart aux comptages</td><td class="n">${tt.ecart ? (tt.ecart > 0 ? `${n(tt.ecart)} manquante(s)` : `${n(-tt.ecart)} en trop`) : 'Aucun'}</td></tr>
+      </tbody>
+    </table>`;
+
+  const types = `
+    <h2>2. Par type de boisson</h2>
+    <table class="etroit">
+      <thead><tr><th>Type</th><th class="n">En stock</th><th class="n">Valeur prix de vente</th><th class="n">Valeur prix d'achat</th></tr></thead>
+      <tbody>${parType.map(p => `<tr><td>${esc(labelTypeBoisson(p.type))}</td><td class="n">${n(p.bouteilles)}</td>
+        <td class="n">${n(p.valeurStock)}</td><td class="n">${n(p.valeurAchat)}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="vide">Aucun stock</td></tr>'}</tbody>
+      <tfoot><tr><td>Total</td><td class="n">${n(tt.bouteillesEnStock)}</td><td class="n">${n(tt.valeurStock)}</td><td class="n">${n(tt.valeurAchat)}</td></tr></tfoot>
+    </table>`;
+
+  const detail = `
+    <h2>3. Détail par boisson</h2>
+    <table>
+      <thead><tr><th>Boisson</th><th class="n">Prix vente</th><th class="n">Début</th><th class="n">Entrées</th><th class="n">Vendues</th>
+        <th class="n">Autres</th><th class="n">Écart</th><th class="n">Restant</th><th class="n">Prix achat</th><th class="n">Valeur vente</th><th class="n">Valeur achat</th></tr></thead>
+      <tbody>${groupes.map(g => {
+        const st = g.lignes.reduce((s, l) => s + Math.max(0, l.stockFin), 0);
+        const vv = g.lignes.reduce((s, l) => s + l.valeurStock, 0);
+        const va = g.lignes.reduce((s, l) => s + (l.valeurAchat || 0), 0);
+        return `<tr class="groupe"><td colspan="7">${esc(labelTypeBoisson(g.type))}</td><td class="n">${n(st)}</td><td></td><td class="n">${n(vv)}</td><td class="n">${n(va)}</td></tr>`
+          + g.lignes.map(l => `<tr><td>${esc(l.nom)}</td><td class="n">${n(l.prix)}</td><td class="n">${n(l.stockDebut)}</td>
+            <td class="n">${l.entrees ? n(l.entrees) : ''}</td><td class="n">${l.sortiesVente ? n(l.sortiesVente) : ''}</td>
+            <td class="n">${l.sortiesAutres ? n(l.sortiesAutres) : ''}</td><td class="n">${l.ecart ? (l.ecart > 0 ? '−' : '+') + n(Math.abs(l.ecart)) : ''}</td>
+            <td class="n${l.stockFin < 0 ? ' neg' : ''}"><b>${n(l.stockFin)}</b>${l.dernierComptage ? ' ✓' : ''}</td>
+            <td class="n">${nv(l.prixAchat)}</td><td class="n">${n(l.valeurStock)}</td><td class="n">${nv(l.valeurAchat)}</td></tr>`).join('');
+      }).join('') || '<tr><td colspan="11" class="vide">Aucun mouvement sur cette période</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="7">Total</td><td class="n">${n(tt.bouteillesEnStock)}</td><td></td><td class="n">${n(tt.valeurStock)}</td><td class="n">${n(tt.valeurAchat)}</td></tr></tfoot>
+    </table>
+    <p class="note">✓ = stock compté le soir (sinon calculé : entrées − sorties). Prix d'achat = dernier prix saisi sur une entrée de stock.
+      Un stock négatif signale une saisie à vérifier ; il n'est pas compté dans la valeur.</p>`;
+
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Stock boissons ${esc(e.fin)}</title>
+    <style>
+      @page { size: A4; margin: 10mm; }
+      * { box-sizing: border-box; }
+      body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 9.5pt; margin: 0 auto; padding: 0; width: 190mm; }
+      header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; border-bottom: 2px solid #111; padding-bottom: 4px; margin-bottom: 8px; }
+      header h1 { font-size: 15pt; margin: 0; }
+      header .meta { text-align: right; font-size: 9pt; line-height: 1.4; }
+      h2 { font-size: 11.5pt; margin: 10px 0 4px; border-left: 4px solid #111; padding-left: 6px; }
+      table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+      tr { page-break-inside: avoid; }
+      thead { display: table-header-group; }
+      th, td { border: 1px solid #999; padding: 2px 4px; text-align: left; vertical-align: top; }
+      th { background: #eee; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      tfoot td { font-weight: bold; border-top: 2px solid #111; }
+      .groupe td { background: #f4f4f4; font-weight: bold; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .n { text-align: right; white-space: nowrap; }
+      .neg { color: #b00020; }
+      .vide { text-align: center; color: #666; font-style: italic; }
+      .etroit { width: auto; min-width: 60%; }
+      .point td { font-size: 10.5pt; }
+      .note { font-size: 8.5pt; color: #444; margin: 2px 0 0; }
+      footer { margin-top: 10px; font-size: 8pt; color: #666; border-top: 1px solid #ccc; padding-top: 3px; }
+      @media screen and (max-width: 200mm) { body { width: auto; } }
+    </style></head><body>
+    <header><div><h1>État du stock boissons</h1><div>Cook Africa · montants en ${esc(devise)}</div></div>
+      <div class="meta">Période : <b>du ${esc(fmtDateOnly(e.debut))} au ${esc(fmtDateOnly(e.fin))}</b><br>Stock arrêté au ${esc(fmtDateOnly(e.fin))}<br>Généré le ${esc(new Date().toLocaleString('fr-FR'))}</div></header>
+    <h2>1. Valorisation du stock restant</h2>
+    ${resume}${types}${detail}
+    <footer>Stock saisi à la main (entrées, sorties du soir, comptages) — page Stock boissons.</footer>
+    </body></html>`);
+  w.document.close();
+  setTimeout(() => {
+    let pages = 1;
+    try { pages = ajusterALaPage(w.document); } catch { /* imprimé à taille normale */ }
+    if (pages > 1) toast(t('export.pdf_recto_verso'), 'info');
+    try { w.focus(); w.print(); } catch { /* l'utilisateur imprime à la main */ }
+  }, 400);
+}
+
+document.getElementById('btn-sb-csv')?.addEventListener('click', exportStockBoissonsCSV);
+document.getElementById('btn-sb-pdf')?.addEventListener('click', exportStockBoissonsPDF);
 document.getElementById('btn-sb-afficher')?.addEventListener('click', loadStockBoissons);
 document.getElementById('btn-sb-entree')?.addEventListener('click', () => ouvrirMouvementStock('entree'));
 document.getElementById('btn-sb-sortie')?.addEventListener('click', () => ouvrirMouvementStock('sortie'));
