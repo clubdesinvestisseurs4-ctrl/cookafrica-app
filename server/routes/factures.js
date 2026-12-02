@@ -8,8 +8,22 @@ const { createFactureFromCommande } = require('../utils/factures');
 const { formatMontant } = require('../utils/currency');
 const { modeApresFacture, supplementApresFacture, stocksDuJour } = require('../utils/commandes');
 const { listeParPeriode, LISTE_TTL, avecCategoriesDuMenu } = require('../utils/listes');
+const { modeDeFacture, estSupplement } = require('../utils/bilan');
 
 const router = express.Router();
+
+// Commandes des factures listées : la liste de la période (déjà en cache, une facture porte
+// la date de sa commande), complétée par une lecture directe des rares commandes absentes.
+async function commandesDesFactures(factures, debut, fin) {
+  const commandesById = new Map();
+  (await listeParPeriode('commandes', debut, fin)).forEach(c => commandesById.set(c.id, c));
+  const manquantes = [...new Set(factures.map(f => f.commandeId).filter(id => id && !commandesById.has(id)))];
+  for (let i = 0; i < manquantes.length; i += 100) {
+    const refs = manquantes.slice(i, i + 100).map(id => db.collection('commandes').doc(id));
+    (await db.getAll(...refs)).forEach(d => { if (d.exists) commandesById.set(d.id, { id: d.id, ...d.data() }); });
+  }
+  return commandesById;
+}
 
 // À appeler après chaque écriture. Les listes `factures:list*` / `commandes:list*` ne sont plus vidées ici : chaque
 // écriture les met à jour en mémoire (voir firebase-admin.js). Exception : les écritures
@@ -40,7 +54,18 @@ router.get('/', authenticateToken, async (req, res) => {
     if (fin)    factures = factures.filter(f => f.date <= fin);
     if (statut) factures = factures.filter(f => f.statut === statut);
 
-    res.json(factures);
+    // Sur place / à emporter de chaque facture = celui de sa commande, avec EXACTEMENT la
+    // règle du rapport (utils/bilan.js) : la page Facturation et le rapport comptent les
+    // mêmes emportés. Seulement pour une période (la page Facturation en donne toujours une) :
+    // les appels sans période (300 dernières, rafraîchis souvent) ne doivent pas relire
+    // 300 commandes à chaque fois.
+    if (!(debut && fin)) return res.json(factures);
+    const commandesById = await commandesDesFactures(factures, debut, fin);
+    res.json(factures.map(f => ({
+      ...f,
+      modeConsommation: modeDeFacture(f, commandesById),
+      supplement: estSupplement(commandesById.get(f.commandeId)),
+    })));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

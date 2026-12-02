@@ -1888,6 +1888,7 @@ async function loadFactures() {
   state.factures = factures;
 
   const tbody = document.getElementById('factures-tbody');
+  renderResumeModesFactures(factures);
 
   if (factures.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--gray)">Aucune facture</td></tr>`;
@@ -1911,7 +1912,7 @@ async function loadFactures() {
     <tr>
       <td data-label="${t('common.num')}"><strong>${f.numero}</strong></td>
       <td data-label="${t('common.date')}" style="font-size:.8rem">${fmtDateOnly(f.date)}</td>
-      <td data-label="${t('facturation.th_commande')}" style="font-size:.82rem;color:var(--gray)">${f.commandeNumero || '—'}</td>
+      <td data-label="${t('facturation.th_commande')}" style="font-size:.82rem;color:var(--gray)">${f.commandeNumero || '—'} ${f.modeConsommation === 'non-classe' ? '' : badgeMode(f)}${f.supplement ? ` ${badgeSupplement({ supplement: true })}` : ''}</td>
       <td data-label="${t('commandes.th_articles')}" style="font-size:.82rem">${nbArticles} article(s)</td>
       <td data-label="${t('commandes.th_total')}"><strong>${fmt(f.total)}</strong></td>
       <td data-label="${t('facturation.th_reste')}" style="color:${f.reste > 0 ? 'var(--danger)' : 'var(--success)'};font-weight:700">${fmt(f.reste)}</td>
@@ -1925,6 +1926,31 @@ async function loadFactures() {
       </td>
     </tr>`;
   }).join('');
+}
+
+// Résumé sur place / à emporter des factures affichées. Même règle que le rapport
+// (server/utils/bilan.js, statsParMode) : une facture = une commande, sauf un supplément
+// (compté à part) ; plats = tous les articles hors catégorie Boissons.
+function renderResumeModesFactures(factures) {
+  const el = document.getElementById('facturation-resume-modes');
+  if (!el) return;
+  if (!factures.length || !factures.some(f => f.modeConsommation)) { el.innerHTML = ''; return; }
+  const vide = () => ({ commandes: 0, supplements: 0, plats: 0 });
+  const r = { 'sur-place': vide(), 'a-emporter': vide(), 'non-classe': vide() };
+  factures.forEach(f => {
+    const m = r[f.modeConsommation] || r['non-classe'];
+    if (f.supplement) m.supplements += 1; else m.commandes += 1;
+    (f.items || []).forEach(i => { if (i.categorie !== 'Boissons') m.plats += i.quantite || 0; });
+  });
+  const bloc = (cle, icone, titre) => {
+    const m = r[cle];
+    const supp = m.supplements ? ` · ${t('facturation.resume_supplements', { n: m.supplements })}` : '';
+    return `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:18px"><i class="fas ${icone}"></i>
+      <strong>${escapeHtml(titre)}</strong> : ${t('facturation.resume_commandes', { n: m.commandes })} · ${t('facturation.resume_plats', { n: m.plats })}${supp}</span>`;
+  };
+  el.innerHTML = bloc('sur-place', 'fa-utensils', t('mode.sur_place'))
+    + bloc('a-emporter', 'fa-shopping-bag', t('mode.a_emporter'))
+    + (r['non-classe'].commandes + r['non-classe'].supplements ? bloc('non-classe', 'fa-question-circle', t('mode.non_classe')) : '');
 }
 
 async function supprimerFacture(id, numero, estPayee) {
@@ -3275,9 +3301,13 @@ async function loadRapport() {
   document.getElementById('rapp-nombre').textContent = data.nombre ?? '—';
   document.getElementById('rapp-ca').textContent     = fmt(data.total);
   document.getElementById('rapp-commandes-ligne').textContent = data.commandesEnLigne ?? '—';
+  // Sur place / à emporter : toutes les commandes FACTURÉES de la période (même règle que la
+  // page Facturation), pas seulement le canal en ligne.
   document.getElementById('rapp-par-mode-conso').innerHTML = `
+    <li style="font-size:.75rem;color:var(--gray)"><span>${t('rapports.mode_factures_hint')}</span></li>
     <li><span><i class="fas fa-utensils"></i> ${t('rapports.mode_sur_place')}</span><strong>${data.commandesSurPlace ?? 0}</strong></li>
     <li><span><i class="fas fa-shopping-bag"></i> ${t('rapports.mode_a_emporter')}</span><strong>${data.commandesAEmporter ?? 0}</strong></li>
+    <li><span><i class="fas fa-drumstick-bite"></i> ${t('rapports.plats_a_emporter')}</span><strong>${data.platsAEmporter ?? 0}</strong></li>
   `;
 
   // Quantité vendue par catégorie : sélecteur peuplé depuis les catégories réellement

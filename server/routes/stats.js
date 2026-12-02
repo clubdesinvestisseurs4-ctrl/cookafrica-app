@@ -128,11 +128,6 @@ router.get('/rapport', authenticateToken, async (req, res) => {
       .filter(c => c.source === 'en-ligne' && c.statut !== 'annulee');
     const commandesEnLigne = commandesEnLigneList.length;
 
-    // Classement automatique sur place / à emporter (voir determineModeConsommation) :
-    // uniquement renseigné sur les commandes en ligne, donc décompté sur ce même sous-ensemble.
-    const commandesSurPlace   = commandesEnLigneList.filter(c => c.modeConsommation === 'sur-place').length;
-    const commandesAEmporter  = commandesEnLigneList.filter(c => c.modeConsommation === 'a-emporter').length;
-
     const total = factures.reduce((s, f) => s + (f.total || 0), 0);
     const parMode = {};
     const parStatut = { payee: 0, partielle: 0 };
@@ -214,8 +209,14 @@ router.get('/rapport', authenticateToken, async (req, res) => {
       parCategorie,
       qteParCategorie,
       commandesEnLigne,
-      commandesSurPlace,
-      commandesAEmporter,
+      // Sur place / à emporter : comptés sur les FACTURES de vente de la période (tous canaux,
+      // suppléments à part), exactement comme la page Facturation et la section « Sur place /
+      // À emporter ». Jusqu'au 2026-12-02 ce chiffre venait des seules commandes du canal en
+      // ligne, facturées ou non : il ne collait jamais à la facturation.
+      commandesSurPlace: consommation.parMode['sur-place'].commandes,
+      commandesAEmporter: consommation.parMode['a-emporter'].commandes,
+      platsSurPlace: consommation.parMode['sur-place'].platsQte,
+      platsAEmporter: consommation.parMode['a-emporter'].platsQte,
       totalPlatsQte,
       totalBoissonsQte,
       topPlats: topVentes(platsVentes),
