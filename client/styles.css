@@ -381,6 +381,12 @@ body {
 }
 .data-table tbody tr:hover { background: #fdf8f0; }
 .data-table tbody tr:last-child td { border-bottom: none; }
+.compact-table th, .compact-table td { padding: 7px 12px; }
+.compact-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+.compact-table thead th { position: sticky; top: 0; background: var(--primary); z-index: 1; }
+.compact-table tfoot td { font-weight: 700; border-top: 2px solid var(--border); background: #fdf8f0; position: sticky; bottom: 0; }
+.compact-table tr.jour-vide td { color: var(--gray); }
+.compact-table .emp { background: rgba(212, 137, 26, .08); }
 
 /* ── Page actions / filters ────────────────────── */
 .page-actions {
@@ -886,6 +892,13 @@ mark.search-hl {
   .data-table td[colspan] { display: block; text-align: center; }
   .data-table td[colspan]::before { display: none; }
   .data-table tr:has(td[colspan]) { box-shadow: none; border: 1px solid var(--border); background: var(--white); }
+  /* Tableau compact (emportés jour par jour) : peu de colonnes, il reste un vrai tableau
+     sur téléphone — une carte par jour prendrait tout l'écran pour un mois. */
+  .data-table.compact-table thead { display: table-header-group; }
+  .data-table.compact-table tbody tr { display: table-row; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+  .data-table.compact-table td { display: table-cell; padding: 6px 8px; }
+  .data-table.compact-table th { padding: 8px; }
+  .data-table.compact-table td::before { display: none; }
 
   /* Page actions */
   .page-actions { flex-direction: column; gap: 8px; }

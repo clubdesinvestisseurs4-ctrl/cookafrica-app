@@ -462,6 +462,15 @@
         <h2 class="rapport-section-title"><i class="fas fa-utensils"></i> <span data-i18n="modestats.titre">Sur place / À emporter</span></h2>
         <p class="rapport-section-hint" id="modestats-hint"></p>
         <div class="rapports-grid" id="modestats-cards"></div>
+        <!-- Emportés jour par jour (masqué pour une période d'un seul jour) -->
+        <div class="table-wrapper" id="modestats-jours" style="margin-top:16px;display:none">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border)">
+            <h3 style="font-size:.95rem;font-weight:700;color:var(--dark)"><i class="fas fa-calendar-day"></i> <span data-i18n="modestats.par_jour">Jour par jour</span></h3>
+          </div>
+          <div style="overflow-x:auto;max-height:420px;overflow-y:auto">
+            <table class="data-table compact-table" id="modestats-jours-table"></table>
+          </div>
+        </div>
         <div class="table-wrapper" style="margin-top:16px">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border)">
             <h3 style="font-size:.95rem;font-weight:700;color:var(--dark)"><i class="fas fa-list"></i> <span data-i18n="modestats.detail_articles">Détail par article</span></h3>

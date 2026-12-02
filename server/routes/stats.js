@@ -4,7 +4,7 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 const cache = require('../utils/cache');
 const { formatMontant } = require('../utils/currency');
 const {
-  computeBilan, statsParMode, series, estVente, modeDeFacture, estSupplement,
+  computeBilan, statsParMode, series, comptesParJour, estVente, modeDeFacture, estSupplement,
 } = require('../utils/bilan');
 
 const { listeParPeriode, menuEnCache } = require('../utils/listes');
@@ -222,7 +222,11 @@ router.get('/rapport', authenticateToken, async (req, res) => {
       topPlats: topVentes(platsVentes),
       topBoissons: topVentes(boissonsVentes),
       ventesDetail,
-      modeConsommation: { ...consommation, parJour, parSemaine, parMois },
+      modeConsommation: {
+        ...consommation, parJour, parSemaine, parMois,
+        // Commandes / plats sur place et à emporter, jour par jour (même règle que ci-dessus).
+        comptesParJour: comptesParJour(ventes, commandesById, debut, fin),
+      },
       // Boissons par type (eau, jus, vin…), au total et jour par jour : mêmes factures que le
       // reste du rapport (bons cuisine/bar exclus).
       boissonsParType: boissonsParType({ factures: ventes, menu, debut, fin }),

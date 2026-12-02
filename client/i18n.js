@@ -832,6 +832,9 @@ const I18N = {
     'modestats.th_ca_sur_place': 'CA sur place',
     'modestats.th_qte_a_emporter': 'Qté à emporter',
     'modestats.th_ca_a_emporter': 'CA à emporter',
+    'modestats.par_jour': 'Jour par jour',
+    'modestats.cmd_emportees': 'Commandes emportées',
+    'modestats.supp_emportes': 'Suppl. emportés',
     'rapports.autres_stats': 'Ventes',
   },
 
@@ -1633,6 +1636,9 @@ const I18N = {
     'modestats.th_ca_sur_place': 'Revenue dine-in',
     'modestats.th_qte_a_emporter': 'Qty takeaway',
     'modestats.th_ca_a_emporter': 'Revenue takeaway',
+    'modestats.par_jour': 'Day by day',
+    'modestats.cmd_emportees': 'Takeaway orders',
+    'modestats.supp_emportes': 'Takeaway add-ons',
     'rapports.autres_stats': 'Sales',
   },
 };

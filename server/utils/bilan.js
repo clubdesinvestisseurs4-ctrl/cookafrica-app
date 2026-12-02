@@ -154,6 +154,31 @@ function series(factures, depenses, commandesById, debut, fin) {
   return { parJour: jours, parSemaine: regrouper('semaine'), parMois: regrouper('mois') };
 }
 
+// Nombre de commandes et de plats par mode, JOUR PAR JOUR — même règle que statsParMode
+// (une facture = une commande, suppléments à part, plats = articles hors boissons), donc la
+// somme des jours retombe exactement sur les totaux de la période et sur la facturation.
+function comptesParJour(factures, commandesById, debut, fin) {
+  const vide = () => ({ commandes: 0, supplements: 0, plats: 0 });
+  const parJour = new Map();
+  const ligne = (date) => {
+    if (!parJour.has(date)) {
+      parJour.set(date, { date, 'sur-place': vide(), 'a-emporter': vide(), [NON_CLASSE]: vide() });
+    }
+    return parJour.get(date);
+  };
+  if (debut && fin && debut <= fin) {
+    const jours = joursEntre(debut, fin);
+    if (jours.length <= MAX_JOURS_PRE_REMPLIS) jours.forEach(ligne);
+  }
+  for (const f of factures) {
+    const m = ligne(f.date)[modeDeFacture(f, commandesById)];
+    if (estSupplement(f.commandeId ? commandesById.get(f.commandeId) : null)) m.supplements += 1;
+    else m.commandes += 1;
+    for (const item of f.items || []) if (!estBoisson(item)) m.plats += item.quantite || 0;
+  }
+  return [...parJour.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // Bilan complet d'une période. `factures`, `commandes` et `depenses` sont les documents
 // bruts de la période ; le filtrage (ventes payées, dépenses non supprimées) se fait ici.
 function computeBilan({ factures, commandes, depenses, debut, fin }) {
@@ -183,9 +208,10 @@ function computeBilan({ factures, commandes, depenses, debut, fin }) {
     depensesParCategorie,
     ...statsParMode(encaissees, commandesById),
     ...series(encaissees, depensesActives, commandesById, debut, fin),
+    comptesParJour: comptesParJour(encaissees, commandesById, debut, fin),
   };
 }
 
 module.exports = {
-  MODES, NON_CLASSE, estVente, estEncaissee, modeDeFacture, estSupplement, statsParMode, series, lundiDe, computeBilan,
+  MODES, NON_CLASSE, estVente, estEncaissee, modeDeFacture, estSupplement, statsParMode, series, comptesParJour, lundiDe, computeBilan,
 };

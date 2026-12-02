@@ -3,7 +3,7 @@
 // la facturation comptait les factures).
 const test = require('node:test');
 const assert = require('node:assert');
-const { statsParMode, modeDeFacture, estSupplement } = require('../utils/bilan');
+const { statsParMode, modeDeFacture, estSupplement, comptesParJour } = require('../utils/bilan');
 
 const PLAT = { nom: 'Attiéké poisson', categorie: 'Plats', quantite: 2, sousTotal: 6000 };
 const BOISSON = { nom: 'Coca', categorie: 'Boissons', quantite: 1, sousTotal: 1000 };
@@ -47,4 +47,21 @@ test('rapport et facturation comptent les mêmes emportés', () => {
   // L'ancien calcul (commandes en ligne, facturées ou non) donnait 3 : c1, c2 et c5.
   const ancien = commandes.filter(c => c.source === 'en-ligne' && c.modeConsommation === 'a-emporter').length;
   assert.notStrictEqual(ancien, rapport.commandes);
+});
+
+test('emportés jour par jour : chaque jour présent, somme = total de la période', () => {
+  const byId = new Map(commandes.map(c => [c.id, c]));
+  const datees = factures.map((f, i) => ({ ...f, date: i < 2 ? '2026-12-01' : '2026-12-03' }));
+  const jours = comptesParJour(datees, byId, '2026-12-01', '2026-12-03');
+
+  assert.deepStrictEqual(jours.map(j => j.date), ['2026-12-01', '2026-12-02', '2026-12-03']);
+  // 01/12 : f1 (c1) + f3 (c3) emportées ; 02/12 : rien ; 03/12 : f4 sur place + supplément f5.
+  assert.deepStrictEqual(jours[0]['a-emporter'], { commandes: 2, supplements: 0, plats: 4 });
+  assert.deepStrictEqual(jours[1]['a-emporter'], { commandes: 0, supplements: 0, plats: 0 });
+  assert.deepStrictEqual(jours[2]['a-emporter'], { commandes: 0, supplements: 1, plats: 1 });
+  assert.strictEqual(jours[2]['sur-place'].commandes, 1);
+
+  const total = statsParMode(datees, byId).parMode['a-emporter'];
+  assert.strictEqual(jours.reduce((s, j) => s + j['a-emporter'].commandes, 0), total.commandes);
+  assert.strictEqual(jours.reduce((s, j) => s + j['a-emporter'].plats, 0), total.platsQte);
 });

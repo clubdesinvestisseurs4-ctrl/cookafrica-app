@@ -3493,6 +3493,17 @@ async function exportCSV() {
     ligne(t('modestats.dont_estimees'), 'commandesEstimees');
   }
 
+  if (mc?.comptesParJour?.length) {
+    const jours = mc.comptesParJour;
+    section(`${t('modestats.titre')} — ${t('modestats.par_jour')}`);
+    rows.push([t('common.date'), t('mode.sur_place'), t('modestats.cmd_emportees'), t('rapports.plats_a_emporter'),
+      t('modestats.supp_emportes'), t('mode.non_classe')]);
+    const vals = (j) => [j['sur-place'].commandes, j['a-emporter'].commandes, j['a-emporter'].plats,
+      j['a-emporter'].supplements, j['non-classe'].commandes];
+    jours.forEach(j => rows.push([j.date, ...vals(j)]));
+    rows.push([t('export.total'), ...vals(jours[0]).map((_, i) => jours.reduce((s, j) => s + vals(j)[i], 0))]);
+  }
+
   if (b?.parJour?.length) {
     section(`${t('bilan.titre')} — ${t('bilan.par_jour')}`);
     rows.push([t('common.date'), `${t('bilan.entrees')} (${devise})`, t('mode.sur_place'), t('mode.a_emporter'),
@@ -3597,16 +3608,23 @@ async function exportPDF() {
   const resultatPositif = (b.resultat || 0) >= 0;
   const colNC = (v) => (aNonClasse ? `<td class="n">${v}</td>` : '');
 
+  // Emportés du jour (commandes / plats, factures payées) à côté des montants de chaque jour.
+  const comptes = new Map((b.comptesParJour || []).map(c => [c.date, c['a-emporter']]));
+  const emp = (date, cle) => comptes.get(date)?.[cle] || 0;
+  const totalEmp = (cle) => jours.reduce((s, j) => s + emp(j.date, cle), 0);
   const recettes = `
     <h2>1. ${e(t('export.pdf_recettes'))}</h2>
     <table>
       <thead><tr><th>${e(t('common.date'))}</th><th class="n">${e(t('mode.sur_place'))}</th><th class="n">${e(t('mode.a_emporter'))}</th>
-        ${aNonClasse ? `<th class="n">${e(t('mode.non_classe'))}</th>` : ''}<th class="n">${e(t('bilan.entrees'))}</th></tr></thead>
+        ${aNonClasse ? `<th class="n">${e(t('mode.non_classe'))}</th>` : ''}<th class="n">${e(t('bilan.entrees'))}</th>
+        <th class="n">${e(t('modestats.cmd_emportees'))}</th><th class="n">${e(t('rapports.plats_a_emporter'))}</th></tr></thead>
       <tbody>${jours.map(j => `<tr><td>${e(fmtDateOnly(j.date))}</td><td class="n">${n(j['sur-place'])}</td>
-        <td class="n">${n(j['a-emporter'])}</td>${colNC(n(j['non-classe']))}<td class="n"><b>${n(j.entrees)}</b></td></tr>`).join('')
-        || `<tr><td colspan="5" class="vide">${e(t('export.pdf_aucune_recette'))}</td></tr>`}</tbody>
+        <td class="n">${n(j['a-emporter'])}</td>${colNC(n(j['non-classe']))}<td class="n"><b>${n(j.entrees)}</b></td>
+        <td class="n">${n(emp(j.date, 'commandes'))}</td><td class="n">${n(emp(j.date, 'plats'))}</td></tr>`).join('')
+        || `<tr><td colspan="7" class="vide">${e(t('export.pdf_aucune_recette'))}</td></tr>`}</tbody>
       <tfoot><tr><td>${e(t('export.total'))}</td><td class="n">${n(somme('sur-place'))}</td><td class="n">${n(somme('a-emporter'))}</td>
-        ${colNC(n(somme('non-classe')))}<td class="n">${n(b.entrees)}</td></tr></tfoot>
+        ${colNC(n(somme('non-classe')))}<td class="n">${n(b.entrees)}</td>
+        <td class="n">${n(totalEmp('commandes'))}</td><td class="n">${n(totalEmp('plats'))}</td></tr></tfoot>
     </table>
     <p class="note">${e(t('export.nb_factures_payees'))} : ${n(b.nbVentes)}${b.nonEncaisse ? ` · ${e(t('export.non_encaisse'))} : ${n(b.nonEncaisse)} ${e(devise)}` : ''}</p>`;
 
@@ -4360,6 +4378,8 @@ function renderModeStats(mc) {
     nonClasse.commandes ? t('modestats.hint_non_classe', { n: nonClasse.commandes }) : '',
   ].filter(Boolean).join(' ');
 
+  renderEmportesParJour(mc.comptesParJour || []);
+
   const tbody = document.getElementById('modestats-articles-tbody');
   const articles = mc.detailArticles || [];
   if (articles.length === 0) {
@@ -4375,6 +4395,43 @@ function renderModeStats(mc) {
       <td data-label="${t('modestats.th_qte_a_emporter')}">${a['a-emporter'].quantite}</td>
       <td data-label="${t('modestats.th_ca_a_emporter')}">${fmt(a['a-emporter'].total)}</td>
     </tr>`).join('');
+}
+
+// « lun. 01/12 » : date courte pour les tableaux jour par jour (une ligne par jour).
+function jourCourt(date) {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString(SITE.currency.locale, {
+    weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC',
+  });
+}
+
+// Emportés jour par jour : commandes sur place, commandes et plats à emporter de chaque jour
+// (même règle que les cartes au-dessus, donc la ligne Total = les cartes). Colonnes
+// suppléments / non classé seulement s'il y en a sur la période. Masqué pour un seul jour.
+function renderEmportesParJour(jours) {
+  const bloc = document.getElementById('modestats-jours');
+  if (jours.length < 2) { bloc.style.display = 'none'; return; }
+  bloc.style.display = '';
+
+  const total = (mode, cle) => jours.reduce((s, j) => s + j[mode][cle], 0);
+  const avecSupp = total('a-emporter', 'supplements') > 0;
+  const avecNC = total('non-classe', 'commandes') + total('non-classe', 'supplements') > 0;
+  const cols = [
+    { titre: t('mode.sur_place'), val: j => j['sur-place'].commandes },
+    { titre: t('modestats.cmd_emportees'), val: j => j['a-emporter'].commandes, emp: true },
+    { titre: t('rapports.plats_a_emporter'), val: j => j['a-emporter'].plats, emp: true },
+    ...(avecSupp ? [{ titre: t('modestats.supp_emportes'), val: j => j['a-emporter'].supplements, emp: true }] : []),
+    ...(avecNC ? [{ titre: t('mode.non_classe'), val: j => j['non-classe'].commandes }] : []),
+  ];
+  const vide = (j) => !['sur-place', 'a-emporter', 'non-classe'].some(m => j[m].commandes || j[m].supplements);
+  const cell = (c, v) => `<td class="n${c.emp ? ' emp' : ''}">${v}</td>`;
+
+  document.getElementById('modestats-jours-table').innerHTML = `
+    <thead><tr><th>${t('common.date')}</th>${cols.map(c => `<th class="n">${escapeHtml(c.titre)}</th>`).join('')}</tr></thead>
+    <tbody>${jours.map(j => vide(j)
+      ? `<tr class="jour-vide"><td>${escapeHtml(jourCourt(j.date))}</td>${cols.map(c => cell(c, '–')).join('')}</tr>`
+      : `<tr><td>${escapeHtml(jourCourt(j.date))}</td>${cols.map(c => cell(c, c.emp && c.val(j) ? `<strong>${c.val(j)}</strong>` : c.val(j))).join('')}</tr>`
+    ).join('')}</tbody>
+    <tfoot><tr><td>${t('export.total')}</td>${cols.map(c => cell(c, jours.reduce((s, j) => s + c.val(j), 0))).join('')}</tr></tfoot>`;
 }
 
 // ─── UTILISATEURS ──────────────────────────────────────
