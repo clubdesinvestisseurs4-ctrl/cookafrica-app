@@ -388,6 +388,38 @@ body {
 .compact-table tr.jour-vide td { color: var(--gray); }
 .compact-table .emp { background: rgba(212, 137, 26, .08); }
 
+/* ── Fournitures ───────────────────────────────── */
+.nav-item .fo-nav-badge {
+  position: static; margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px;
+  border-radius: 10px; background: #dc2626; color: #fff; font-size: .7rem; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.fo-alertes {
+  background: #fff7ed; border: 1px solid #fdba74; border-radius: var(--radius);
+  padding: 10px 14px; margin-bottom: 12px;
+}
+.fo-alertes-titre { font-weight: 700; color: #9a3412; margin-bottom: 8px; }
+.fo-alertes-liste { display: flex; flex-wrap: wrap; gap: 6px; }
+.fo-chip { padding: 4px 10px; border-radius: 14px; font-size: .82rem; background: #ffedd5; color: #7c2d12; }
+.fo-chip-rupture { background: #fee2e2; color: #991b1b; }
+.fo-demarrage {
+  background: var(--white); border: 1px dashed var(--border); border-radius: var(--radius);
+  padding: 16px; margin-bottom: 12px;
+}
+.fo-demarrage p { margin: 0 0 10px; font-size: .9rem; }
+.fo-ligne { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.fo-ligne .fo-qte { width: 80px; }
+.fo-ligne .fo-unite { width: 56px; font-size: .78rem; color: var(--gray); }
+.fo-conso { color: #b45309; }
+.fo-entree { color: #15803d; }
+.fo-jours td.fo-vide { color: var(--gray); }
+.fo-jours td.fo-bas { background: #fff7ed; }
+.fo-jours td.fo-rupture { background: #fee2e2; color: #991b1b; }
+.fo-jours small { font-size: .72rem; }
+.fo-jours .fo-col-article { position: sticky; left: 0; background: var(--white); z-index: 2; white-space: nowrap; }
+.fo-jours thead .fo-col-article { background: var(--primary); z-index: 3; }
+.fo-jours-wrap { max-height: 480px; overflow: auto; }
+
 /* ── Page actions / filters ────────────────────── */
 .page-actions {
   display: flex; flex-wrap: wrap; gap: 10px;
@@ -899,6 +931,9 @@ mark.search-hl {
   .data-table.compact-table td { display: table-cell; padding: 6px 8px; }
   .data-table.compact-table th { padding: 8px; }
   .data-table.compact-table td::before { display: none; }
+  /* Fournitures jour par jour : une colonne par jour, défilement en largeur sur téléphone. */
+  .table-wrapper.fo-jours-wrap { overflow: auto; background: var(--white); border: 1px solid var(--border); }
+  .data-table.compact-table.fo-jours td { display: table-cell; }
 
   /* Page actions */
   .page-actions { flex-direction: column; gap: 8px; }

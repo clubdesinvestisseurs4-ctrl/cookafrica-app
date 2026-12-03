@@ -41,7 +41,7 @@
 // v3.10.0 : le tri par montant (v3.9.0) ne correspondait pas à ce qui était attendu —
 // tri désormais par numéro de facture croissant (FACT-0001, 0002…).
 // v3.11.0 : tri inversé — numéro de facture décroissant (les plus récentes d'abord).
-const SW_VERSION = 'cookafrica-v3.24.0'; // v3.24.0 : rapport — emportés jour par jour (écran, Excel, PDF)
+const SW_VERSION = 'cookafrica-v3.25.0'; // v3.25.0 : stock des fournitures (mouchoirs, Omo, savon…) avec alertes
 const SHELL_CACHE = `cookafrica-shell-${SW_VERSION}`;
 
 // App shell : ce qui ne change pas à chaque commande, précaché pour un premier

@@ -152,6 +152,7 @@ const PAGE_ROLES = {
   rapports:       ['admin'],
   depenses:       ['admin'], // le serveur vérifie aussi (routes/depenses.js) : pas qu'un masquage
   'stock-boissons': ['admin'], // idem (routes/stock-boissons.js)
+  fournitures:    ['admin', 'caissiere'], // idem (routes/fournitures.js)
   sessions:       ['admin'],
   utilisateurs:   ['admin'],
 };
@@ -167,6 +168,7 @@ const PAGE_TITLES = {
   rapports:       t('title.rapports'),
   depenses:       t('title.depenses'),
   'stock-boissons': t('title.stock-boissons'),
+  fournitures:    t('title.fournitures'),
   sessions:       t('title.sessions'),
   utilisateurs:   t('title.utilisateurs'),
 };
@@ -989,6 +991,7 @@ function navigateTo(page) {
     rapports:     initRapportPeriode,
     depenses:     loadDepenses,
     'stock-boissons': loadStockBoissons,
+    fournitures:  loadFournitures,
     sessions:     loadSessions,
     utilisateurs: () => { loadUtilisateurs(); loadWifiConfig(); loadDiscountOtpStatus(); },
   };
@@ -1024,6 +1027,7 @@ function handleSSEEvent(type) {
       reservations: loadReservations,
     };
     reloaders[page]?.();
+    if (page === 'fournitures') loadFournitures(); else loadAlertesFournitures(true);
     // Le badge notifications n'est pas lié à une page précise (visible partout pour
     // l'admin) : une notification manquée pendant la coupure ne serait jamais
     // rattrapée par les reloaders ci-dessus, qui ne resynchronisent que la page
@@ -1049,6 +1053,10 @@ function handleSSEEvent(type) {
   }
   if (type === 'reservations') {
     if (page === 'reservations') loadReservations();
+  }
+  if (type === 'fournitures') {
+    if (page === 'fournitures') loadFournitures();
+    else loadAlertesFournitures(true); // pastille du menu et carte du tableau de bord
   }
   if (type === 'notifications' && state.user?.role === 'admin') {
     loadNotifBadge();
@@ -1121,6 +1129,7 @@ function startPolling() {
 
   // Démarrer la connexion SSE temps réel (tous les rôles)
   startEventSource();
+  loadAlertesFournitures(true); // pastille « à racheter » du menu, dès la connexion
 
   // ── Fallback polling — ne se déclenche VRAIMENT que si le SSE est down ──
   // (state.sseConnected === false). Tant que le temps réel fonctionne, ces
@@ -1203,6 +1212,7 @@ async function loadDashboard() {
     <div class="list-item"><span>💳 En caisse</span><strong>${parStatut['en-preparation'] || 0}</strong></div>
     <div class="list-item"><span>✅ Servies aujourd'hui</span><strong>${parStatut['servie'] || 0}</strong></div>
   `;
+  loadAlertesFournitures();
 
 }
 
@@ -4122,6 +4132,388 @@ document.getElementById('sb-lignes')?.addEventListener('input', majRecapStock);
 document.getElementById('sb-filtre')?.addEventListener('input', (e) => {
   const q = e.target.value.trim().toLowerCase();
   document.querySelectorAll('#sb-lignes .sb-ligne').forEach(el => { el.style.display = !q || el.dataset.nom.includes(q) ? 'flex' : 'none'; });
+});
+
+// ─── FOURNITURES (mouchoirs, Omo, savon liquide…) ──────
+// Voir server/utils/fournitures.js. Admin et caissière saisissent ; l'admin gère les articles.
+// Un article est « à racheter » au seuil ou en dessous, ou s'il reste moins de 3 jours au
+// rythme des 14 derniers jours : bandeau en tête de page, carte du tableau de bord, pastille
+// dans le menu, et notification (cloche) au moment où il bascule.
+const FO_UNITES = ['pièce', 'paquet', 'sachet', 'bidon', 'flacon', 'rouleau', 'carton', 'boîte', 'litre', 'kg'];
+const FO_CATEGORIES = { hygiene: 'Hygiène', entretien: 'Entretien', cuisine: 'Cuisine', emballage: 'Emballages', autre: 'Autre' };
+const FO_MOTIFS = {
+  entree: { achat: 'Achat / réception', correction: 'Correction (oubli, erreur)' },
+  sortie: { utilisation: 'Utilisé', perte: 'Perdu, abîmé', correction: 'Correction (erreur de saisie)' },
+  comptage: { stock: 'Comptage' },
+};
+const FO_TITRES = { entree: 'Entrée (achat)', sortie: 'Sortie du jour', comptage: 'Comptage' };
+const FO_BADGES = {
+  entree: ['Entrée', '#dcfce7;color:#166534'], sortie: ['Sortie', '#ffedd5;color:#9a3412'],
+  comptage: ['Comptage', '#dbeafe;color:#1e40af'],
+};
+const FO_NIVEAUX = {
+  rupture: ['Épuisé', '#fee2e2;color:#991b1b', 'fa-times-circle'],
+  bas: ['À racheter', '#ffedd5;color:#9a3412', 'fa-exclamation-triangle'],
+  ok: ['OK', '#dcfce7;color:#166534', 'fa-check'],
+  inconnu: ['Pas encore saisi', '#f3f4f6;color:#6b7280', 'fa-question'],
+};
+const foEtat = { etat: null, mouvements: [], articles: [] };
+
+// « 1,5 bidon », « 3 paquets »
+const foQte = (q, unite) => {
+  const n = Number(q || 0);
+  const txt = n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+  return unite ? `${txt} ${unite}${Math.abs(n) > 1 && !/[sx]$/.test(unite) ? 's' : ''}` : txt;
+};
+const foBadgeNiveau = (niveau) => {
+  const [label, couleurs, icone] = FO_NIVEAUX[niveau] || FO_NIVEAUX.inconnu;
+  return `<span class="badge-status" style="background:${couleurs}"><i class="fas ${icone}"></i> ${label}</span>`;
+};
+const foEstAdmin = () => state.user?.role === 'admin';
+
+function foPeriode() {
+  const d = document.getElementById('fo-debut');
+  const f = document.getElementById('fo-fin');
+  if (!f.value) f.value = today();
+  if (!d.value) { const x = new Date(`${f.value}T00:00:00Z`); x.setUTCDate(x.getUTCDate() - 6); d.value = x.toISOString().slice(0, 10); }
+  if (d.value > f.value) d.value = f.value;
+  return [d.value, f.value];
+}
+
+async function loadFournitures() {
+  const [debut, fin] = foPeriode();
+  const [etat, mouvements, articles] = await Promise.all([
+    api(`/api/fournitures/etat?debut=${debut}&fin=${fin}`),
+    api(`/api/fournitures/mouvements?debut=${debut}&fin=${fin}`),
+    api('/api/fournitures/articles'),
+  ]);
+  if (!etat) return;
+  Object.assign(foEtat, { etat, mouvements: mouvements || [], articles: articles || [] });
+  document.querySelectorAll('#page-fournitures .fo-admin').forEach(el => { el.style.display = foEstAdmin() ? '' : 'none'; });
+  const actifs = foEtat.articles.filter(a => a.actif !== false);
+  document.getElementById('fo-demarrage').style.display = actifs.length ? 'none' : '';
+  renderFournituresAlertes();
+  renderFournituresStock();
+  renderFournituresJours();
+  renderFournituresMouvements();
+  // La date de fin peut être passée : la pastille et le tableau de bord suivent aujourd'hui.
+  if (fin === today()) majPastilleFournitures(etat.alertes.length);
+  else loadAlertesFournitures(true);
+}
+
+function renderFournituresAlertes() {
+  const el = document.getElementById('fo-alertes');
+  const alertes = foEtat.etat.alertes;
+  if (!alertes.length) { el.style.display = 'none'; return; }
+  const fin = foEtat.etat.fin;
+  el.innerHTML = `<div class="fo-alertes-titre"><i class="fas fa-shopping-basket"></i> À racheter${fin !== today() ? ` (au ${fmtDateOnly(fin)})` : ''}</div>
+    <div class="fo-alertes-liste">${alertes.map(l => `
+      <span class="fo-chip fo-chip-${l.niveau}">
+        <strong>${escapeHtml(l.nom)}</strong>
+        ${l.niveau === 'rupture' ? 'épuisé' : `reste ${foQte(l.stockFin, l.unite)}${l.joursRestants !== null ? ` · ≈ ${l.joursRestants} j` : ''}`}
+      </span>`).join('')}</div>`;
+  el.style.display = '';
+}
+
+function renderFournituresStock() {
+  const lignes = foEtat.etat.lignes.filter(l => l.actif);
+  const ordre = { rupture: 0, bas: 1, ok: 2, inconnu: 3 };
+  lignes.sort((a, b) => ordre[a.niveau] - ordre[b.niveau] || a.nom.localeCompare(b.nom, 'fr'));
+  const admin = foEstAdmin();
+  document.getElementById('fo-tbody').innerHTML = lignes.length ? lignes.map(l => {
+    const duree = l.joursRestants === null ? '—'
+      : l.joursRestants === 0 ? 'moins d\'1 jour' : `≈ ${l.joursRestants} jour${l.joursRestants > 1 ? 's' : ''}`;
+    const compte = l.dernierComptage ? ` <i class="fas fa-clipboard-check" style="color:#1e40af;font-size:.75rem" title="Compté le ${fmtDateOnly(l.dernierComptage)}"></i>` : '';
+    return `
+    <tr>
+      <td data-label="Article"><strong>${escapeHtml(l.nom)}</strong><br><small style="color:var(--gray)">${FO_CATEGORIES[l.categorie] || ''}</small></td>
+      <td data-label="Reste"><strong style="${l.niveau === 'rupture' ? 'color:var(--danger)' : ''}">${l.niveau === 'inconnu' ? '—' : foQte(l.stockFin, l.unite)}</strong>${compte}</td>
+      <td data-label="Seuil d'alerte">${foQte(l.seuil, l.unite)}</td>
+      <td data-label="Utilisé / jour">${l.consommeParJour ? foQte(l.consommeParJour) : '—'}</td>
+      <td data-label="Durée restante">${duree}</td>
+      <td data-label="Entrées">${l.entrees ? foQte(l.entrees) : ''}</td>
+      <td data-label="Utilisé">${l.sorties + Math.max(0, l.ecart) ? foQte(l.sorties + Math.max(0, l.ecart)) : ''}${l.ecart > 0 ? ` <small style="color:var(--gray)" title="Manquant au comptage, non noté en sortie">(dont ${foQte(l.ecart)} au comptage)</small>` : ''}</td>
+      <td data-label="État">${foBadgeNiveau(l.niveau)}</td>
+      ${admin ? `<td data-label="Actions"><button class="btn btn-secondary btn-sm" onclick="modifierArticleFourniture('${l.articleId}')" title="Modifier l'article"><i class="fas fa-pen"></i></button></td>` : ''}
+    </tr>`;
+  }).join('')
+    : `<tr><td colspan="${admin ? 9 : 8}" style="text-align:center;color:var(--gray);padding:24px">Aucun article suivi.</td></tr>`;
+}
+
+// Articles en lignes, jours en colonnes : la quantité restante chaque soir, et dessous ce qui
+// a été utilisé (−) ou reçu (+) ce jour-là. Défile en largeur, la colonne Article reste fixe.
+function renderFournituresJours() {
+  const e = foEtat.etat;
+  const table = document.getElementById('fo-jours');
+  const lignes = e.lignes.filter(l => l.actif && l.niveau !== 'inconnu');
+  if (!e.jours.length) {
+    table.innerHTML = `<tbody><tr><td style="text-align:center;color:var(--gray);padding:18px">Période trop longue pour le détail jour par jour (${e.maxJoursDetail} jours au plus).</td></tr></tbody>`;
+    return;
+  }
+  if (!lignes.length) {
+    table.innerHTML = '<tbody><tr><td style="text-align:center;color:var(--gray);padding:18px">Rien de saisi pour l\'instant.</td></tr></tbody>';
+    return;
+  }
+  const jours = e.jours.slice().reverse(); // le plus récent à gauche, à côté du nom
+  const cellule = (l, d) => {
+    const j = l.parJour[d];
+    if (j.stock === null) return '<td class="n fo-vide">–</td>';
+    const bas = j.stock <= 0 ? ' fo-rupture' : j.stock <= l.seuil ? ' fo-bas' : '';
+    const mvt = [j.conso ? `<span class="fo-conso">−${foQte(j.conso)}</span>` : '', j.entree ? `<span class="fo-entree">+${foQte(j.entree)}</span>` : ''].filter(Boolean).join(' ');
+    return `<td class="n${bas}"><strong>${foQte(j.stock)}</strong>${mvt ? `<br><small>${mvt}</small>` : ''}</td>`;
+  };
+  table.innerHTML = `
+    <thead><tr><th class="fo-col-article">Article</th>${jours.map(d => `<th class="n" title="${fmtDateOnly(d)}">${jourCourt(d)}</th>`).join('')}</tr></thead>
+    <tbody>${lignes.map(l => `
+      <tr><td class="fo-col-article"><strong>${escapeHtml(l.nom)}</strong> <small style="color:var(--gray)">${escapeHtml(l.unite)}</small></td>${jours.map(d => cellule(l, d)).join('')}</tr>`).join('')}
+    </tbody>`;
+}
+
+function renderFournituresMouvements() {
+  const tb = document.getElementById('fo-mouvements');
+  tb.innerHTML = foEtat.mouvements.length ? foEtat.mouvements.map(m => {
+    const [badge, couleurs] = FO_BADGES[m.sens] || [m.sens, '#eee;color:#333'];
+    const motif = m.sens === 'comptage' ? '' : (FO_MOTIFS[m.sens]?.[m.motif] || m.motif);
+    const unites = new Map(foEtat.articles.map(a => [a.id, a.unite]));
+    const modifie = m.modifieAt ? `<br><small>modifiée par ${escapeHtml(m.modifieByNom || m.modifieBy || '')}</small>` : '';
+    return `
+    <tr>
+      <td data-label="Date" style="font-size:.82rem">${fmtDateOnly(m.date)}</td>
+      <td data-label="Saisie"><span class="badge-status" style="background:${couleurs}">${badge}</span> <span style="font-size:.8rem;color:var(--gray)">${escapeHtml(motif)}</span></td>
+      <td data-label="Articles" style="font-size:.82rem">${(m.lignes || []).map(l => `${escapeHtml(l.nom)} : ${foQte(l.quantite, unites.get(l.articleId))}`).join('<br>')}</td>
+      <td data-label="Note" style="font-size:.8rem;color:var(--gray)">${escapeHtml(m.note || '')}</td>
+      <td data-label="Saisie par" style="font-size:.8rem;color:var(--gray)">${escapeHtml(m.createdByNom || m.createdBy || '')}${modifie}</td>
+      <td data-label="Actions" style="white-space:nowrap">
+        <button class="btn btn-secondary btn-sm" onclick="modifierSaisieFourniture('${m.id}')" title="Modifier"><i class="fas fa-pen"></i></button>
+        <button class="btn btn-danger btn-sm" onclick="supprimerSaisieFourniture('${m.id}')" title="Supprimer"><i class="fas fa-trash"></i></button>
+      </td>
+    </tr>`;
+  }).join('')
+    : '<tr><td colspan="6" style="text-align:center;color:var(--gray);padding:18px">Aucune saisie sur cette période.</td></tr>';
+}
+
+// ── Saisie (entrée, sortie, comptage) ──
+// `m` : saisie existante à modifier.
+async function ouvrirSaisieFourniture(sens, m = null) {
+  if (!foEtat.etat) await loadFournitures();
+  // Stock d'aujourd'hui pour l'aide « reste : … » (la page peut afficher une autre période).
+  const etatJour = foEtat.etat?.fin === today() ? foEtat.etat : await api(`/api/fournitures/etat?debut=${today()}&fin=${today()}`);
+  const stock = new Map((etatJour?.lignes || []).map(l => [l.articleId, l]));
+  const dansSaisie = new Set((m?.lignes || []).map(l => l.articleId));
+  const articles = foEtat.articles.filter(a => a.actif !== false || dansSaisie.has(a.id))
+    .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+  if (!articles.length) { toast('Ajoutez d\'abord les articles à suivre', 'warning'); return; }
+
+  document.getElementById('fo-sens').value = sens;
+  document.getElementById('fo-edit-id').value = m?.id || '';
+  document.getElementById('fo-modal-titre').textContent = (m ? 'Modifier : ' : '') + FO_TITRES[sens];
+  const motif = document.getElementById('fo-motif');
+  motif.innerHTML = Object.entries(FO_MOTIFS[sens]).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  motif.value = m?.motif || Object.keys(FO_MOTIFS[sens])[0];
+  document.getElementById('fo-motif-label').style.display = sens === 'comptage' ? 'none' : '';
+  const date = document.getElementById('fo-date');
+  date.value = m?.date || today();
+  date.max = today();
+  document.getElementById('fo-note').value = m?.note || '';
+  document.getElementById('fo-note').placeholder = { entree: 'Où acheté, prix…', sortie: 'Pour quoi faire…', comptage: 'Compté par…' }[sens];
+  document.getElementById('fo-filtre').value = '';
+  document.getElementById('fo-aide').textContent = {
+    entree: 'Indiquez ce qui a été acheté ou reçu. Laissez vide les articles non concernés.',
+    sortie: 'Indiquez ce qui a été sorti de la réserve aujourd\'hui. Laissez vide les articles non concernés.',
+    comptage: 'Comptez ce qui reste vraiment et indiquez-le (0 s\'il n\'y a plus rien). Laissez vide ce qui n\'a pas été compté. La différence avec le stock attendu est comptée comme utilisée.',
+  }[sens];
+  const deja = new Map((m?.lignes || []).map(l => [l.articleId, l.quantite]));
+  document.getElementById('fo-lignes').innerHTML = articles.map(a => {
+    const s = stock.get(a.id);
+    const info = !s || s.niveau === 'inconnu' ? 'pas encore saisi' : `reste ${foQte(s.stockFin, a.unite)}`;
+    const alerte = s && (s.niveau === 'bas' || s.niveau === 'rupture') ? ' style="color:#9a3412"' : '';
+    return `
+    <div class="fo-ligne" data-nom="${escapeHtml(a.nom.toLowerCase())}">
+      <span style="flex:1;font-size:.88rem">${escapeHtml(a.nom)}<br><small${alerte}>${info}</small></span>
+      <input type="number" min="0" step="any" inputmode="decimal" class="fo-qte" data-id="${a.id}" placeholder="${sens === 'comptage' ? '—' : '0'}" value="${deja.has(a.id) ? deja.get(a.id) : ''}">
+      <span class="fo-unite">${escapeHtml(a.unite)}</span>
+    </div>`;
+  }).join('');
+  openModal('fournitures');
+}
+
+async function enregistrerSaisieFourniture() {
+  const sens = document.getElementById('fo-sens').value;
+  const editId = document.getElementById('fo-edit-id').value;
+  const body = {
+    date: document.getElementById('fo-date').value,
+    sens,
+    motif: document.getElementById('fo-motif').value,
+    note: document.getElementById('fo-note').value.trim(),
+    lignes: [...document.querySelectorAll('#fo-lignes .fo-qte')]
+      .filter(i => (sens === 'comptage' ? i.value !== '' : Number(i.value) > 0))
+      .map(i => ({ articleId: i.dataset.id, quantite: Number(i.value) })),
+  };
+  if (!body.lignes.length) { toast('Indiquez au moins une quantité', 'warning'); return; }
+  showLoader();
+  const r = await api(`/api/fournitures/mouvements${editId ? `/${editId}` : ''}`, { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+  hideLoader();
+  if (!r?.id) { toast(r?.error || t('common.error'), 'error'); return; }
+  closeModal('fournitures');
+  toast(editId ? 'Saisie modifiée' : `${FO_TITRES[sens]} enregistré${sens === 'sortie' || sens === 'entree' ? 'e' : ''}`, 'success');
+  const bascules = r.alertes || [];
+  if (bascules.length) {
+    toast(`À racheter : ${bascules.map(a => `${a.nom}${a.niveau === 'rupture' ? ' (épuisé)' : ''}`).join(', ')}`, 'warning');
+  }
+  loadFournitures();
+}
+
+window.modifierSaisieFourniture = (id) => {
+  const m = foEtat.mouvements.find(x => x.id === id);
+  if (m && FO_MOTIFS[m.sens]) ouvrirSaisieFourniture(m.sens, m);
+};
+
+window.supprimerSaisieFourniture = async (id) => {
+  if (!(await confirmDialog('Supprimer cette saisie ? Le stock sera recalculé sans elle.', { danger: true }))) return;
+  const r = await api(`/api/fournitures/mouvements/${id}`, { method: 'DELETE' });
+  if (!r?.message) { toast(r?.error || t('common.error'), 'error'); return; }
+  toast('Saisie supprimée', 'success');
+  loadFournitures();
+};
+
+// ── Articles (admin) ──
+function ouvrirArticleFourniture(a = null) {
+  document.getElementById('fo-article-titre').textContent = a ? 'Modifier l\'article' : 'Nouvel article';
+  document.getElementById('fo-article-id').value = a?.id || '';
+  document.getElementById('fo-article-nom').value = a?.nom || '';
+  document.getElementById('fo-article-unite').innerHTML = FO_UNITES.map(u => `<option value="${u}">${u}</option>`).join('');
+  document.getElementById('fo-article-unite').value = a?.unite || 'pièce';
+  document.getElementById('fo-article-categorie').innerHTML = Object.entries(FO_CATEGORIES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  document.getElementById('fo-article-categorie').value = a?.categorie || 'hygiene';
+  document.getElementById('fo-article-seuil').value = a?.seuil ?? '';
+  document.getElementById('btn-fo-article-retirer').style.display = a ? '' : 'none';
+  openModal('fourniture-article');
+}
+
+window.modifierArticleFourniture = (id) => {
+  const a = foEtat.articles.find(x => x.id === id);
+  if (a) ouvrirArticleFourniture(a);
+};
+
+async function enregistrerArticleFourniture() {
+  const id = document.getElementById('fo-article-id').value;
+  const body = {
+    nom: document.getElementById('fo-article-nom').value.trim(),
+    unite: document.getElementById('fo-article-unite').value,
+    categorie: document.getElementById('fo-article-categorie').value,
+    seuil: document.getElementById('fo-article-seuil').value === '' ? NaN : Number(document.getElementById('fo-article-seuil').value),
+  };
+  if (!body.nom) { toast('Nom de l\'article requis', 'warning'); return; }
+  if (!(body.seuil >= 0)) { toast('Indiquez le seuil d\'alerte (0 ou plus)', 'warning'); return; }
+  showLoader();
+  const r = await api(`/api/fournitures/articles${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+  hideLoader();
+  if (!r?.id) { toast(r?.error || t('common.error'), 'error'); return; }
+  closeModal('fourniture-article');
+  toast(id ? 'Article modifié' : 'Article ajouté', 'success');
+  loadFournitures();
+}
+
+async function retirerArticleFourniture() {
+  const id = document.getElementById('fo-article-id').value;
+  const a = foEtat.articles.find(x => x.id === id);
+  if (!a || !(await confirmDialog(`Ne plus suivre « ${a.nom} » ? Ses anciennes saisies sont gardées.`, { danger: true }))) return;
+  const r = await api(`/api/fournitures/articles/${id}`, { method: 'PUT', body: JSON.stringify({ actif: false }) });
+  if (!r?.id) { toast(r?.error || t('common.error'), 'error'); return; }
+  closeModal('fourniture-article');
+  toast('Article retiré', 'success');
+  loadFournitures();
+}
+
+async function ajouterArticlesCourants() {
+  showLoader();
+  const r = await api('/api/fournitures/articles/courants', { method: 'POST', body: '{}' });
+  hideLoader();
+  if (r?.ajoutes === undefined) { toast(r?.error || t('common.error'), 'error'); return; }
+  toast(`${r.ajoutes} article(s) ajouté(s). Faites un premier comptage pour démarrer.`, 'success');
+  await loadFournitures();
+  ouvrirSaisieFourniture('comptage');
+}
+
+// ── Alertes hors de la page : pastille du menu et carte du tableau de bord ──
+const foVoitPage = () => PAGE_ROLES.fournitures.includes(state.user?.role);
+window.ouvrirPageFournitures = () => navigateTo('fournitures');
+
+function majPastilleFournitures(n) {
+  const b = document.getElementById('fo-nav-badge');
+  if (!b) return;
+  b.textContent = n;
+  b.style.display = n ? '' : 'none';
+}
+
+// Le tableau de bord se recharge à chaque commande pendant le service : les alertes ne sont
+// relues qu'une fois par minute, sauf `force` (une saisie de fournitures vient d'arriver).
+let _foAlertesTs = 0;
+async function loadAlertesFournitures(force = false) {
+  if (!foVoitPage()) return;
+  if (!force && Date.now() - _foAlertesTs < 60_000) return;
+  _foAlertesTs = Date.now();
+  const alertes = await api('/api/fournitures/alertes');
+  if (!Array.isArray(alertes)) return;
+  majPastilleFournitures(alertes.length);
+  const card = document.getElementById('dash-fournitures-card');
+  if (!card) return;
+  card.style.display = alertes.length ? '' : 'none';
+  document.getElementById('dash-fournitures').innerHTML = alertes.map(a => `
+    <div class="list-item" style="cursor:pointer" onclick="ouvrirPageFournitures()">
+      <span>${escapeHtml(a.nom)}</span>
+      <span style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:.78rem;color:var(--gray)">${a.niveau === 'rupture' ? '' : `reste ${foQte(a.stock, a.unite)}${a.joursRestants !== null ? ` · ≈ ${a.joursRestants} j` : ''}`}</span>
+        ${foBadgeNiveau(a.niveau)}
+      </span>
+    </div>`).join('');
+}
+
+// Export Excel : état à la date de fin, puis jour par jour.
+async function exportFournituresCSV() {
+  const [debut, fin] = foPeriode();
+  if (!foEtat.etat || foEtat.etat.debut !== debut || foEtat.etat.fin !== fin) await loadFournitures();
+  const e = foEtat.etat;
+  if (!e) return;
+  const lignes = e.lignes.filter(l => l.actif);
+  const num = (v) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
+  const rows = [
+    ['STOCK DES FOURNITURES — COOK AFRICA'],
+    ['Période', `du ${fmtDateOnly(e.debut)} au ${fmtDateOnly(e.fin)}`],
+    ['Généré le', new Date().toLocaleString('fr-FR')],
+    [],
+    ['ÉTAT AU ' + fmtDateOnly(e.fin)],
+    ['Article', 'Catégorie', 'Unité', 'Stock début', 'Entrées', 'Sorties', 'Écart aux comptages', 'Reste', 'Seuil d\'alerte', 'Utilisé par jour (14 j)', 'Jours restants', 'État'],
+    ...lignes.map(l => [l.nom, FO_CATEGORIES[l.categorie] || '', l.unite, num(l.stockDebut), num(l.entrees), num(l.sorties), num(l.ecart),
+      l.niveau === 'inconnu' ? '' : num(l.stockFin), num(l.seuil), num(l.consommeParJour), num(l.joursRestants), FO_NIVEAUX[l.niveau][0]]),
+  ];
+  if (e.jours.length) {
+    const suivis = lignes.filter(l => l.niveau !== 'inconnu');
+    rows.push([], ['RESTE EN FIN DE JOURNÉE'], ['Date', ...suivis.map(l => `${l.nom} (${l.unite})`)]);
+    e.jours.forEach(d => rows.push([fmtDateOnly(d), ...suivis.map(l => num(l.parJour[d].stock))]));
+    rows.push([], ['UTILISÉ DANS LA JOURNÉE (sorties + écarts aux comptages)'], ['Date', ...suivis.map(l => `${l.nom} (${l.unite})`)]);
+    e.jours.forEach(d => rows.push([fmtDateOnly(d), ...suivis.map(l => num(l.parJour[d].conso || ''))]));
+  }
+  const cellule = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = rows.map(l => l.map(cellule).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  Object.assign(document.createElement('a'), { href: url, download: `fournitures-cookafrica-${e.fin}.csv` }).click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('btn-fo-afficher')?.addEventListener('click', loadFournitures);
+document.getElementById('btn-fo-sortie')?.addEventListener('click', () => ouvrirSaisieFourniture('sortie'));
+document.getElementById('btn-fo-entree')?.addEventListener('click', () => ouvrirSaisieFourniture('entree'));
+document.getElementById('btn-fo-comptage')?.addEventListener('click', () => ouvrirSaisieFourniture('comptage'));
+document.getElementById('btn-fo-article')?.addEventListener('click', () => ouvrirArticleFourniture());
+document.getElementById('btn-fo-demarrage')?.addEventListener('click', ajouterArticlesCourants);
+document.getElementById('btn-fo-csv')?.addEventListener('click', exportFournituresCSV);
+document.getElementById('btn-fo-enregistrer')?.addEventListener('click', enregistrerSaisieFourniture);
+document.getElementById('btn-fo-article-enregistrer')?.addEventListener('click', enregistrerArticleFourniture);
+document.getElementById('btn-fo-article-retirer')?.addEventListener('click', retirerArticleFourniture);
+document.getElementById('fo-filtre')?.addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('#fo-lignes .fo-ligne').forEach(el => { el.style.display = !q || el.dataset.nom.includes(q) ? '' : 'none'; });
 });
 
 // ─── DÉPENSES (admin) ──────────────────────────────────

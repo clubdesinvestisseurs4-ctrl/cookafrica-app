@@ -133,6 +133,10 @@
       <a class="nav-item" data-page="commandes-en-ligne" id="nav-commandes-en-ligne">
         <i class="fas fa-globe"></i><span data-i18n="nav.commandes_en_ligne">Commandes en Ligne</span>
       </a>
+      <a class="nav-item" data-page="fournitures" id="nav-fournitures">
+        <i class="fas fa-pump-soap"></i><span data-i18n="nav.fournitures">Fournitures</span>
+        <span class="badge fo-nav-badge" id="fo-nav-badge" style="display:none" title="Articles à racheter">0</span>
+      </a>
 
       <div class="nav-section-label" id="nav-section-cuisine" data-i18n="nav.section_stocks" style="display:none">Stocks</div>
       <a class="nav-item" data-page="stocks" id="nav-stocks" style="display:none">
@@ -250,6 +254,10 @@
           <div class="card">
             <div class="card-title"><i class="fas fa-clock"></i> <span data-i18n="dashboard.activite_recente">Activité récente</span></div>
             <div class="list-scroll" id="dash-activite"></div>
+          </div>
+          <div class="card" id="dash-fournitures-card" style="display:none">
+            <div class="card-title"><i class="fas fa-pump-soap"></i> <span>Fournitures à racheter</span></div>
+            <div class="list-scroll" id="dash-fournitures"></div>
           </div>
         </div>
       </section>
@@ -671,6 +679,60 @@
           <table class="data-table">
             <thead><tr><th>Date</th><th>Mouvement</th><th>Boissons</th><th>Note</th><th>Saisie par</th><th></th></tr></thead>
             <tbody id="sb-mouvements"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ── FOURNITURES (mouchoirs, Omo, savon…) ── -->
+      <section id="page-fournitures" class="page">
+        <div class="page-actions">
+          <label style="font-size:.85rem;color:var(--gray)">Du</label><input type="date" id="fo-debut">
+          <label style="font-size:.85rem;color:var(--gray)">au</label><input type="date" id="fo-fin">
+          <button class="btn btn-secondary" id="btn-fo-afficher"><i class="fas fa-filter"></i> Afficher</button>
+          <button class="btn btn-primary" id="btn-fo-sortie" style="background:#b45309;border-color:#b45309" title="Ce qui a été sorti de la réserve aujourd'hui"><i class="fas fa-arrow-up"></i> Sortie du jour</button>
+          <button class="btn btn-primary" id="btn-fo-entree" title="Achat, réception"><i class="fas fa-arrow-down"></i> Entrée (achat)</button>
+          <button class="btn btn-secondary" id="btn-fo-comptage" title="Compter ce qui reste vraiment"><i class="fas fa-clipboard-check"></i> Comptage</button>
+          <button class="btn btn-secondary fo-admin" id="btn-fo-article"><i class="fas fa-plus"></i> Nouvel article</button>
+          <button class="btn btn-secondary" id="btn-fo-csv" title="État et jour par jour, ouvrable dans Excel"><i class="fas fa-file-csv"></i> Export Excel</button>
+        </div>
+
+        <div id="fo-alertes" class="fo-alertes" style="display:none"></div>
+        <div id="fo-demarrage" class="fo-demarrage" style="display:none">
+          <p><strong>Aucun article pour l'instant.</strong> Ajoutez les fournitures à suivre (mouchoirs, Omo, savon liquide…), avec pour chacune le niveau à partir duquel il faut racheter.</p>
+          <button class="btn btn-primary fo-admin" id="btn-fo-demarrage"><i class="fas fa-magic"></i> Ajouter les articles courants</button>
+        </div>
+
+        <h3 style="margin:16px 0 8px">Stock</h3>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr>
+              <th>Article</th>
+              <th title="Ce qui reste à la date de fin">Reste</th>
+              <th title="À ce niveau ou en dessous, il faut racheter">Seuil d'alerte</th>
+              <th title="Moyenne des 14 derniers jours (sorties + écarts aux comptages)">Utilisé / jour</th>
+              <th title="Au rythme actuel">Durée restante</th>
+              <th title="Sur la période affichée">Entrées</th>
+              <th title="Sorties + écarts aux comptages, sur la période affichée">Utilisé</th>
+              <th>État</th>
+              <th class="fo-admin"></th>
+            </tr></thead>
+            <tbody id="fo-tbody"></tbody>
+          </table>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin:24px 0 8px;flex-wrap:wrap;gap:6px">
+          <h3 style="margin:0">Jour par jour</h3>
+          <small style="color:var(--gray)">Quantité restante en fin de journée · <span class="fo-conso">−</span> utilisé · <span class="fo-entree">+</span> reçu</small>
+        </div>
+        <div class="table-wrapper fo-jours-wrap">
+          <table class="data-table compact-table fo-jours" id="fo-jours"></table>
+        </div>
+
+        <h3 style="margin:24px 0 8px">Saisies</h3>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Date</th><th>Saisie</th><th>Articles</th><th>Note</th><th>Saisie par</th><th></th></tr></thead>
+            <tbody id="fo-mouvements"></tbody>
           </table>
         </div>
       </section>
@@ -1383,6 +1445,57 @@
     <div class="modal-footer">
       <button class="btn btn-secondary" data-modal="bon-fidelite" data-i18n="modal.close">Fermer</button>
       <button class="btn btn-primary" id="btn-bon-valider" style="display:none"><i class="fas fa-gift"></i> <span data-i18n="fidelite.valider">Appliquer le cadeau</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Saisie de fournitures (entrée, sortie, comptage) -->
+<div class="modal-overlay hidden" id="modal-fournitures">
+  <div class="modal-box" style="max-width:560px">
+    <div class="modal-header">
+      <h2 id="fo-modal-titre">Sortie du jour</h2>
+      <button class="modal-close" data-modal="fournitures">&times;</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="fo-sens">
+      <input type="hidden" id="fo-edit-id">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <label style="flex:1;min-width:140px">Date<input type="date" id="fo-date" style="width:100%"></label>
+        <label style="flex:1;min-width:140px" id="fo-motif-label">Motif<select id="fo-motif" style="width:100%"></select></label>
+      </div>
+      <input type="search" id="fo-filtre" placeholder="Filtrer les articles" style="width:100%;margin-bottom:8px">
+      <p style="font-size:.8rem;color:var(--gray);margin-bottom:6px" id="fo-aide"></p>
+      <div id="fo-lignes" style="max-height:46vh;overflow:auto;border:1px solid var(--border);border-radius:8px"></div>
+      <label style="display:block;margin-top:10px">Note<input type="text" id="fo-note" maxlength="200" style="width:100%"></label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" data-modal="fournitures" data-i18n="modal.close">Fermer</button>
+      <button class="btn btn-primary" id="btn-fo-enregistrer"><i class="fas fa-save"></i> Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Article de fourniture -->
+<div class="modal-overlay hidden" id="modal-fourniture-article">
+  <div class="modal-box" style="max-width:440px">
+    <div class="modal-header">
+      <h2 id="fo-article-titre">Nouvel article</h2>
+      <button class="modal-close" data-modal="fourniture-article">&times;</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="fo-article-id">
+      <label style="display:block;margin-bottom:10px">Nom<input type="text" id="fo-article-nom" maxlength="60" style="width:100%" placeholder="Ex. Mouchoirs Kleenex"></label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <label style="flex:1;min-width:120px">Compté en<select id="fo-article-unite" style="width:100%"></select></label>
+        <label style="flex:1;min-width:120px">Catégorie<select id="fo-article-categorie" style="width:100%"></select></label>
+      </div>
+      <label style="display:block;margin-top:10px">Seuil d'alerte<input type="number" id="fo-article-seuil" min="0" step="0.5" style="width:100%"></label>
+      <p style="font-size:.8rem;color:var(--gray);margin-top:6px">À ce niveau ou en dessous, l'article est signalé « à racheter ». Il l'est aussi s'il reste moins de 3 jours au rythme où il part.</p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" id="btn-fo-article-retirer" style="margin-right:auto;display:none"><i class="fas fa-archive"></i> Ne plus suivre</button>
+      <button class="btn btn-secondary" data-modal="fourniture-article" data-i18n="modal.close">Fermer</button>
+      <button class="btn btn-primary" id="btn-fo-article-enregistrer"><i class="fas fa-save"></i> Enregistrer</button>
     </div>
   </div>
 </div>
