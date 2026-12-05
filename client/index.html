@@ -1031,39 +1031,21 @@
     </div>
     <div class="modal-body">
       <input type="hidden" id="dep-id">
-      <input type="checkbox" id="dep-avec-detail" hidden>
+      <input type="hidden" id="dep-categorie">
+      <label class="dep-etape">1. C'est pour quoi ?</label>
+      <div class="dep-cats" id="dep-cats"></div>
+      <div class="dep-cat-exemple" id="dep-cat-exemple"></div>
+
+      <label class="dep-etape">2. Quand, chez qui, comment ?</label>
       <div class="form-row">
         <div class="form-group">
           <label data-i18n="common.date">Date</label>
           <input type="date" id="dep-date">
         </div>
-        <div class="form-group" style="flex:2">
-          <label>Catégorie</label>
-          <select id="dep-categorie"></select>
-        </div>
-      </div>
-
-      <div id="dep-detail" style="display:none">
-        <label class="sobre-label">Produits achetés</label>
-        <div class="dep-lignes-wrap">
-          <table class="dep-lignes">
-            <thead><tr><th>Produit</th><th style="width:80px">Quantité</th><th style="width:100px">Unité</th><th style="width:105px">Prix unitaire</th><th style="width:100px" class="n">Montant</th><th style="width:30px"></th></tr></thead>
-            <tbody id="dep-lignes"></tbody>
-          </table>
-        </div>
-        <datalist id="dep-articles-liste"></datalist>
-        <datalist id="dep-unites-liste">
-          <option value="kg"><option value="g"><option value="litre"><option value="pièce"><option value="tas"><option value="seau"><option value="cuvette"><option value="sac"><option value="filet"><option value="botte"><option value="régime"><option value="boîte"><option value="paquet"><option value="sachet"><option value="carton"><option value="bidon"><option value="rouleau"><option value="douzaine"><option value="plaquette">
-        </datalist>
-        <button type="button" class="btn-lien" id="btn-dep-ligne">+ Ajouter une ligne</button>
-      </div>
-      <button type="button" class="btn-lien" id="btn-dep-detailler" style="display:none">+ Détailler les produits achetés</button>
-
-      <div class="form-row" style="margin-top:10px">
         <div class="form-group">
-          <label><span data-i18n="depenses.th_montant">Montant</span> (<span id="dep-devise"></span>)</label>
-          <input type="number" id="dep-montant" min="1" step="1" inputmode="numeric">
-          <small id="dep-montant-auto" class="rt-gris" style="display:none">Total des produits</small>
+          <label>Fournisseur / vendeuse <small style="color:var(--gray)">(facultatif)</small></label>
+          <input type="text" id="dep-fournisseur" maxlength="60" list="dep-fournisseurs-liste" placeholder="Ex. Mama Adjo, Marché d'Adjamé">
+          <datalist id="dep-fournisseurs-liste"></datalist>
         </div>
         <div class="form-group">
           <label data-i18n="modal.mode_paiement">Mode de paiement</label>
@@ -1075,22 +1057,43 @@
           </select>
         </div>
       </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label>Fournisseur <small class="rt-gris">(facultatif)</small></label>
-          <input type="text" id="dep-fournisseur" maxlength="60" list="dep-fournisseurs-liste">
-          <datalist id="dep-fournisseurs-liste"></datalist>
+
+      <div class="dep-detail-entete">
+        <label class="dep-etape" style="margin:0">3. Qu'est-ce qui a été acheté ?</label>
+        <label class="dep-detail-toggle"><input type="checkbox" id="dep-avec-detail"> Noter le détail (produit, quantité, prix)</label>
+      </div>
+      <div id="dep-detail" style="display:none">
+        <div class="dep-lignes-wrap">
+          <table class="dep-lignes">
+            <thead><tr><th>Produit</th><th style="width:80px">Quantité</th><th style="width:105px">Unité</th><th style="width:110px">Prix unitaire</th><th style="width:105px" class="n">Montant</th><th style="width:34px"></th></tr></thead>
+            <tbody id="dep-lignes"></tbody>
+          </table>
         </div>
+        <datalist id="dep-articles-liste"></datalist>
+        <datalist id="dep-unites-liste">
+          <option value="kg"><option value="g"><option value="litre"><option value="pièce"><option value="tas"><option value="seau"><option value="cuvette"><option value="sac"><option value="filet"><option value="botte"><option value="régime"><option value="boîte"><option value="paquet"><option value="sachet"><option value="carton"><option value="bidon"><option value="rouleau"><option value="douzaine"><option value="plaquette">
+        </datalist>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-dep-ligne"><i class="fas fa-plus"></i> Ajouter un produit</button>
+      </div>
+      <div class="form-row" style="margin-top:12px">
         <div class="form-group">
-          <label>Description <small class="rt-gris">(facultatif)</small></label>
-          <input type="text" id="dep-libelle" maxlength="120">
+          <label><span data-i18n="depenses.th_montant">Montant</span> (<span id="dep-devise"></span>)</label>
+          <input type="number" id="dep-montant" min="1" step="1" inputmode="numeric">
+          <small id="dep-montant-auto" style="color:var(--gray);display:none">Calculé à partir du détail</small>
+        </div>
+        <div class="form-group" style="flex:2">
+          <label data-i18n="depenses.th_libelle">Libellé</label>
+          <input type="text" id="dep-libelle" maxlength="120" placeholder="Ex. Marché du matin, bouteille de gaz… (rempli tout seul si vide)">
         </div>
       </div>
-      <input type="hidden" id="dep-note">
+      <div class="form-group">
+        <label data-i18n="depenses.note">Note (facultatif)</label>
+        <textarea id="dep-note" rows="2" maxlength="500"></textarea>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" data-modal="depense" data-i18n="modal.cancel">Annuler</button>
-      <button class="btn btn-primary" id="btn-save-depense"><span data-i18n="modal.save">Enregistrer</span></button>
+      <button class="btn btn-primary" id="btn-save-depense"><i class="fas fa-save"></i> <span data-i18n="modal.save">Enregistrer</span></button>
     </div>
   </div>
 </div>

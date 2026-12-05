@@ -1405,3 +1405,17 @@ mark.search-hl {
   .page-actions.rt-outils .rt-actions { flex-direction: row; }
   .page-actions.rt-outils .rt-actions .btn { width: auto; flex: 1 1 auto; }
 }
+
+/* Formulaire de dépense : tuiles de catégorie (version d'origine, demandée par l'utilisateur) */
+.dep-etape { display: block; font-weight: 800; font-size: .85rem; color: var(--dark); margin: 12px 0 6px; }
+.dep-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.dep-cat { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 6px; border: 1.5px solid var(--border); border-radius: 9px; background: #fff; cursor: pointer; font-size: .78rem; font-weight: 600; color: var(--dark); text-align: center; line-height: 1.2; }
+.dep-cat i { font-size: 1.15rem; color: var(--gray); }
+.dep-cat:hover { border-color: var(--accent); }
+.dep-cat.active { border-color: var(--primary); background: #fbeeee; color: var(--primary); }
+.dep-cat.active i { color: var(--primary); }
+.dep-cat-exemple { font-size: .8rem; color: var(--gray); margin: 6px 2px 0; }
+.dep-cat-exemple i { color: var(--accent); }
+.dep-detail-entete { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; }
+.dep-detail-toggle { font-size: .82rem; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+@media (max-width: 768px) { .dep-cats { grid-template-columns: repeat(3, 1fr); } }

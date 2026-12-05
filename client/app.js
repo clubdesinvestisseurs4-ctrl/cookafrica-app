@@ -4678,7 +4678,7 @@ async function loadDepenses() {
     <tr>
       <td data-label="${t('common.date')}" style="font-size:.82rem">${fmtDateOnly(d.date)}</td>
       <td data-label="${t('depenses.th_libelle')}"><strong>${escapeHtml(d.libelle)}</strong>${d.fournisseur ? `<div style="font-size:.76rem;color:var(--gray)">${escapeHtml(d.fournisseur)}</div>` : ''}${d.note ? `<div style="font-size:.76rem;color:var(--gray)">${escapeHtml(d.note)}</div>` : ''}${detailLignes(d)}</td>
-      <td data-label="${t('depenses.th_categorie')}" style="font-size:.82rem">${escapeHtml(labelCategorieDepense(d.categorie))}</td>
+      <td data-label="${t('depenses.th_categorie')}" style="font-size:.82rem"><i class="fas fa-${CAT_DEPENSE_INFO[d.categorie]?.icon || 'tag'}" style="color:var(--gray)"></i> ${escapeHtml(labelCategorieDepense(d.categorie))}</td>
       <td data-label="${t('depenses.th_montant')}"><strong>${fmt(d.montant)}</strong></td>
       <td data-label="${t('depenses.th_paiement')}" style="font-size:.82rem;color:var(--gray)">${escapeHtml(labelModePaiement(d.modePaiement))}</td>
       <td data-label="${t('depenses.th_auteur')}" style="font-size:.82rem;color:var(--gray)">${escapeHtml(d.createdByNom || d.createdBy || '')}</td>
@@ -4706,24 +4706,26 @@ async function chargerSuggestionsDepense() {
 
 function choisirCategorieDepense(cat) {
   document.getElementById('dep-categorie').value = cat;
+  document.querySelectorAll('#dep-cats .dep-cat').forEach(b => b.classList.toggle('active', b.dataset.cat === cat));
   const info = CAT_DEPENSE_INFO[cat] || {};
+  document.getElementById('dep-cat-exemple').innerHTML = `<i class="fas fa-lightbulb"></i> ${escapeHtml(info.exemples || '')}`;
   // Détail proposé d'office pour le marché, les emballages et l'hygiène (sauf s'il y a déjà des lignes).
-  if (!lignesDepenseSaisies().length) {
-    document.getElementById('dep-avec-detail').checked = Boolean(info.detail);
-    if (!info.detail) document.getElementById('dep-lignes').innerHTML = '';
+  const avecDetail = document.getElementById('dep-avec-detail');
+  if (!document.querySelectorAll('#dep-lignes tr').length) {
+    avecDetail.checked = Boolean(info.detail);
+    syncDetailDepense();
   }
-  syncDetailDepense();
 }
 
 function ligneDepenseHtml(l = {}) {
   const v = (x) => (x === undefined || x === null ? '' : escapeHtml(String(x)));
   return `<tr>
-    <td><input type="text" class="dl-article" list="dep-articles-liste" maxlength="60" value="${v(l.article)}"></td>
+    <td><input type="text" class="dl-article" list="dep-articles-liste" maxlength="60" value="${v(l.article)}" placeholder="Ex. Tomate"></td>
     <td><input type="text" class="dl-qte" inputmode="decimal" value="${v(l.quantite ?? 1)}"></td>
     <td><input type="text" class="dl-unite" list="dep-unites-liste" maxlength="15" value="${v(l.unite || 'kg')}"></td>
     <td><input type="number" class="dl-prix" min="0" step="1" inputmode="numeric" value="${v(l.prixUnitaire)}"></td>
     <td class="n dl-montant">—</td>
-    <td><button type="button" class="dl-suppr" title="Retirer la ligne">&times;</button></td>
+    <td><button type="button" class="btn btn-secondary btn-sm dl-suppr" title="Retirer"><i class="fas fa-times"></i></button></td>
   </tr>`;
 }
 
@@ -4765,7 +4767,6 @@ function recalculerDepense() {
 function syncDetailDepense() {
   const detail = document.getElementById('dep-avec-detail').checked;
   document.getElementById('dep-detail').style.display = detail ? '' : 'none';
-  document.getElementById('btn-dep-detailler').style.display = detail ? 'none' : '';
   if (detail && !document.querySelectorAll('#dep-lignes tr').length) {
     for (let i = 0; i < 3; i++) ajouterLigneDepense();
   }
@@ -4773,8 +4774,8 @@ function syncDetailDepense() {
 }
 
 function remplirFormDepense(d) {
-  document.getElementById('dep-categorie').innerHTML = CATEGORIES_DEPENSES.map(c =>
-    `<option value="${c}">${escapeHtml(labelCategorieDepense(c))}</option>`).join('');
+  document.getElementById('dep-cats').innerHTML = CATEGORIES_DEPENSES.map(c =>
+    `<button type="button" class="dep-cat" data-cat="${c}"><i class="fas fa-${CAT_DEPENSE_INFO[c]?.icon || 'tag'}"></i><span>${escapeHtml(labelCategorieDepense(c))}</span></button>`).join('');
   document.getElementById('dep-id').value        = d?.id || '';
   document.getElementById('dep-date').value      = d?.date || today();
   document.getElementById('dep-date').max        = today();
@@ -4870,12 +4871,11 @@ window.voirHistoriqueDepense = (id) => {
   openModal('detail-commande');
 };
 
-document.getElementById('dep-categorie')?.addEventListener('change', (e) => choisirCategorieDepense(e.target.value));
-document.getElementById('btn-dep-detailler')?.addEventListener('click', () => {
-  document.getElementById('dep-avec-detail').checked = true;
-  syncDetailDepense();
-  document.querySelector('#dep-lignes .dl-article')?.focus();
+document.getElementById('dep-cats')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.dep-cat');
+  if (b) choisirCategorieDepense(b.dataset.cat);
 });
+document.getElementById('dep-avec-detail')?.addEventListener('change', syncDetailDepense);
 document.getElementById('btn-dep-ligne')?.addEventListener('click', () => ajouterLigneDepense());
 document.getElementById('dep-lignes')?.addEventListener('input', (e) => {
   // Produit déjà acheté : on reprend son unité et son dernier prix (modifiables).
