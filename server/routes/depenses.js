@@ -1,4 +1,6 @@
-// Dépenses quotidiennes — administrateurs uniquement (lecture comme écriture).
+// Dépenses quotidiennes. L'admin voit et gère tout. La caissière (2026-12-05, pour déléguer la
+// saisie) peut ENREGISTRER une dépense d'aujourd'hui ou d'hier et voir celles de ces deux jours —
+// ni modification, ni suppression, ni autre période.
 // Une dépense n'est jamais effacée : DELETE la marque `supprimee` et chaque création,
 // modification ou suppression est tracée dans son `historique` (voir utils/depenses.js).
 const express = require('express');
@@ -6,27 +8,66 @@ const { db } = require('../firebase-admin');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const cache = require('../utils/cache');
 const { validateDepense, entreeHistorique } = require('../utils/depenses');
+const { cleArticle } = require('../utils/rentabilite');
 
 const router = express.Router();
-router.use(authenticateToken, requireRole('admin'));
+router.use(authenticateToken, requireRole('admin', 'caissiere'));
+const adminSeul = requireRole('admin');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function invalidate() {
   cache.delPrefix('depenses:');
   cache.delPrefix('stats:bilan:');
+  cache.delPrefix('rentabilite:');
 }
 
 function todayUtc(now = new Date()) {
   return now.toISOString().split('T')[0];
 }
 
+function hierUtc(now = new Date()) {
+  return new Date(now.getTime() - 86_400_000).toISOString().split('T')[0];
+}
+
+// GET /api/depenses/articles — produits déjà achetés (180 derniers jours), pour proposer le même
+// nom, la même unité et le dernier prix à la saisie : sans noms cohérents (« Tomate » / « tomates
+// fraîches »), impossible de comparer les prix d'un achat à l'autre.
+router.get('/articles', async (_req, res) => {
+  try {
+    const articles = await cache.remember('depenses:articles', 10 * 60_000, async () => {
+      const depuis = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
+      const snap = await db.collection('depenses').where('date', '>=', depuis).get();
+      const parNom = new Map();
+      const fournisseurs = new Map();
+      snap.docs.map(d => d.data()).filter(d => !d.supprimee)
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .forEach(d => {
+          if (d.fournisseur) fournisseurs.set(d.fournisseur.toLowerCase(), d.fournisseur);
+          for (const l of d.lignes || []) {
+            const cle = cleArticle(l.article);
+            const prev = parNom.get(cle);
+            parNom.set(cle, { article: l.article, unite: l.unite, dernierPrix: l.prixUnitaire, categorie: d.categorie, nb: (prev?.nb || 0) + 1 });
+          }
+        });
+      return {
+        articles: [...parNom.values()].sort((a, b) => b.nb - a.nb || a.article.localeCompare(b.article, 'fr')),
+        fournisseurs: [...fournisseurs.values()].sort((a, b) => a.localeCompare(b, 'fr')),
+      };
+    });
+    res.json(articles);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/depenses?debut=AAAA-MM-JJ&fin=AAAA-MM-JJ[&supprimees=1]
 // Un seul filtre de plage sur `date` (pas d'index composite requis) ; les dépenses
 // supprimées sont retirées en mémoire, sauf demande explicite (consultation de l'historique).
 router.get('/', async (req, res) => {
   try {
-    const { debut, fin, supprimees } = req.query;
+    let { debut, fin, supprimees } = req.query;
+    if (req.user.role !== 'admin') { debut = hierUtc(); fin = todayUtc(); supprimees = undefined; }
     if ((debut && !DATE_RE.test(debut)) || (fin && !DATE_RE.test(fin))) {
       return res.status(400).json({ error: 'Date invalide (format attendu AAAA-MM-JJ)' });
     }
@@ -57,6 +98,9 @@ router.post('/', async (req, res) => {
     const now = new Date();
     const { data, error } = validateDepense(req.body, { today: todayUtc(now) });
     if (error) return res.status(400).json({ error });
+    if (req.user.role !== 'admin' && data.date < hierUtc(now)) {
+      return res.status(403).json({ error: "Seul l'administrateur peut saisir une dépense de plus d'un jour" });
+    }
 
     const doc = {
       ...data,
@@ -76,7 +120,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT /api/depenses/:id — modification partielle, valeurs précédentes gardées dans l'historique.
-router.put('/:id', async (req, res) => {
+router.put('/:id', adminSeul, async (req, res) => {
   try {
     const now = new Date();
     const { data, error } = validateDepense(req.body, { partiel: true, today: todayUtc(now) });
@@ -103,7 +147,7 @@ router.put('/:id', async (req, res) => {
 
 // DELETE /api/depenses/:id — suppression "douce" : retirée des listes et des totaux, mais
 // conservée en base avec qui l'a supprimée et quand (la confirmation se fait côté client).
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', adminSeul, async (req, res) => {
   try {
     const now = new Date();
     const ref = db.collection('depenses').doc(req.params.id);

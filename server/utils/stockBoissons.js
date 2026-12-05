@@ -108,6 +108,13 @@ function calculerEtat({ boissons, mouvements, debut, fin }) {
   }
   if (!debutPasse) for (const r of lignes.values()) r.stockDebut = r.stock;
 
+  // Prix d'achat du menu (tableau « Prix d'achat des boissons ») prioritaire sur le dernier saisi
+  // à une entrée : même règle que la rentabilité (utils/rentabilite.js#prixAchatBoissons).
+  for (const b of boissons) {
+    const pa = b.prixAchat;
+    if (pa !== null && pa !== undefined && pa !== '' && Number(pa) >= 0) lignes.get(b.id).prixAchat = Number(pa);
+  }
+
   const resultat = [...lignes.values()].map(r => ({
     ...r,
     stockFin: r.stock,

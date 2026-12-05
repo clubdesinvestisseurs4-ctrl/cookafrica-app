@@ -150,7 +150,11 @@ const PAGE_ROLES = {
   stocks:         [], // masqué pour l'instant (fonctionnalité conservée, pas utilisée) — voir index.html
   reservations:   ['admin'],
   rapports:       ['admin'],
-  depenses:       ['admin'], // le serveur vérifie aussi (routes/depenses.js) : pas qu'un masquage
+  rentabilite:    ['admin'], // routes/rentabilite.js
+  // Caissière : saisie des dépenses et versements d'hier et d'aujourd'hui, sans modifier ni
+  // supprimer (vérifié côté serveur, routes/depenses.js et routes/versements.js).
+  depenses:       ['admin', 'caissiere'],
+  versements:     ['admin', 'caissiere'],
   'stock-boissons': ['admin'], // idem (routes/stock-boissons.js)
   fournitures:    ['admin', 'caissiere'], // idem (routes/fournitures.js)
   sessions:       ['admin'],
@@ -167,6 +171,8 @@ const PAGE_TITLES = {
   reservations:   t('title.reservations'),
   rapports:       t('title.rapports'),
   depenses:       t('title.depenses'),
+  rentabilite:    "Rentabilité : où va l'argent",
+  versements:     'Versements en banque',
   'stock-boissons': t('title.stock-boissons'),
   fournitures:    t('title.fournitures'),
   sessions:       t('title.sessions'),
@@ -402,6 +408,23 @@ async function api(path, opts = {}, _retry = false) {
       return { queued: true, queueId };
     }
     return getReadCache(path);
+  }
+}
+
+// Écriture qui rapporte le message d'erreur du serveur (api() renvoie null sur un 4xx, ce qui
+// cacherait « versement déjà enregistré », « date dans le futur »…). Hors ligne : api() met
+// l'écriture en file d'attente comme partout ailleurs.
+async function apiEcriture(path, opts = {}) {
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
+    const res = await fetch(API + path, { ...opts, headers });
+    if (res.status === 401) { logout(); return null; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { error: data.error === 'wifi_restricted' ? t('common.error') : (data.error || t('common.error')) };
+    return data;
+  } catch {
+    return api(path, opts);
   }
 }
 
@@ -990,6 +1013,8 @@ function navigateTo(page) {
     reservations: loadReservations,
     rapports:     initRapportPeriode,
     depenses:     loadDepenses,
+    rentabilite:  initRentabilite,
+    versements:   loadVersements,
     'stock-boissons': loadStockBoissons,
     fournitures:  loadFournitures,
     sessions:     loadSessions,
@@ -2651,6 +2676,22 @@ function syncChampTypeBoisson() {
   document.getElementById('plat-type-boisson-group').style.display = estBoisson ? '' : 'none';
 }
 
+// Marge unitaire affichée sous le prix d'achat, pendant la saisie.
+function majMargePlat() {
+  const el = document.getElementById('plat-marge-info');
+  if (!el) return;
+  const prix = Number(document.getElementById('plat-prix').value);
+  const pa = document.getElementById('plat-prix-achat').value.trim();
+  if (pa === '' || !(prix > 0)) { el.textContent = ''; return; }
+  const marge = prix - Number(pa);
+  el.textContent = marge > 0
+    ? `Marge : ${fmt(marge)} par bouteille (${Math.round((marge * 100) / prix)} % du prix de vente)`
+    : 'Attention : vendue à perte ou sans marge';
+  el.style.color = marge > 0 ? 'var(--gray)' : 'var(--danger)';
+}
+document.getElementById('plat-prix-achat')?.addEventListener('input', majMargePlat);
+document.getElementById('plat-prix')?.addEventListener('input', majMargePlat);
+
 function remplirTypesBoisson(valeur) {
   const sel = document.getElementById('plat-type-boisson');
   sel.innerHTML = `<option value="">${escapeHtml(t('boissons.type_auto'))}</option>` +
@@ -2736,6 +2777,8 @@ window.editPlat = (id) => {
   document.getElementById('plat-description').value = m.description || '';
   document.getElementById('plat-en-ligne').value    = String(m.enLigne !== false);
   remplirTypesBoisson(m.typeBoisson);
+  document.getElementById('plat-prix-achat').value = m.prixAchat ?? '';
+  majMargePlat();
   const jours = m.joursDisponibles || [];
   document.querySelectorAll('.plat-jour').forEach(cb => { cb.checked = jours.includes(cb.value); });
   openModal('plat');
@@ -2746,6 +2789,8 @@ function openNewPlat() {
   document.getElementById('form-plat').reset();
   document.getElementById('plat-id').value = '';
   remplirTypesBoisson('');
+  document.getElementById('plat-prix-achat').value = '';
+  majMargePlat();
   openModal('plat');
 }
 
@@ -2763,6 +2808,11 @@ async function savePlat() {
     typeBoisson: document.getElementById('plat-categorie').value === 'Boissons'
       ? (document.getElementById('plat-type-boisson').value || null) : null,
   };
+  // Prix d'achat (marge des boissons, page Rentabilité) : envoyé seulement pour une boisson.
+  if (body.categorie === 'Boissons') {
+    const pa = document.getElementById('plat-prix-achat').value.trim();
+    body.prixAchat = pa === '' ? null : Number(pa);
+  }
   if (!body.nom || !body.prix) { toast(t('menu.nom_prix_requis'), 'warning'); return; }
 
   showLoader();
@@ -4516,14 +4566,39 @@ document.getElementById('fo-filtre')?.addEventListener('input', (e) => {
   document.querySelectorAll('#fo-lignes .fo-ligne').forEach(el => { el.style.display = !q || el.dataset.nom.includes(q) ? '' : 'none'; });
 });
 
-// ─── DÉPENSES (admin) ──────────────────────────────────
+// ─── DÉPENSES ──────────────────────────────────────────
 // Clés identiques à server/utils/depenses.js#CATEGORIES_DEPENSES.
 const CATEGORIES_DEPENSES = [
-  'marche-vivres', 'achat-boissons', 'gaz', 'transport',
-  'electricite-eau', 'salaires', 'entretien-materiel', 'autre',
+  'marche-vivres', 'achat-boissons', 'emballages', 'hygiene-entretien', 'gaz', 'transport',
+  'electricite-eau', 'loyer', 'salaires', 'entretien-materiel', 'autre',
 ];
-const labelCategorieDepense = (cat) => t(`depenses.cat_${cat}`);
+// Icône, exemples (pour guider la personne qui saisit) et détail proposé d'office.
+const CAT_DEPENSE_INFO = {
+  'marche-vivres':      { icon: 'carrot',      exemples: 'Tomates, oignons, poisson, poulet, riz, huile, attiéké, piment…', detail: true },
+  'achat-boissons':     { icon: 'wine-bottle', exemples: 'Casiers de bière, eau, sucreries, jus, vin (pensez aussi à l\'entrée du stock boissons)' },
+  emballages:           { icon: 'box-open',    exemples: 'Bols, sachets, papier film, barquettes, pots à sauce, couverts jetables…', detail: true },
+  'hygiene-entretien':  { icon: 'pump-soap',   exemples: 'Kleenex, Omo, savon, Javel, éponges, sacs poubelle…', detail: true },
+  gaz:                  { icon: 'fire',        exemples: 'Bouteille de gaz, charbon' },
+  transport:            { icon: 'motorcycle',  exemples: 'Taxi pour le marché, livraisons, moto' },
+  'electricite-eau':    { icon: 'bolt',        exemples: 'Électricité, eau, recharge compteur' },
+  loyer:                { icon: 'home',        exemples: 'Loyer, charges du local' },
+  salaires:             { icon: 'user-friends', exemples: 'Salaires, avances, primes' },
+  'entretien-materiel': { icon: 'tools',       exemples: 'Réparations, ustensiles, petit matériel' },
+  autre:                { icon: 'ellipsis-h',  exemples: 'Tout ce qui n\'entre pas ailleurs' },
+};
+const GROUPES_DEPENSES = [
+  { cle: 'nourriture', label: 'Nourriture (marché)', icon: 'carrot', cats: ['marche-vivres'] },
+  { cle: 'boissons', label: 'Achats boissons', icon: 'wine-bottle', cats: ['achat-boissons'] },
+  { cle: 'frais-generaux', label: 'Frais généraux', icon: 'box-open', cats: ['emballages', 'hygiene-entretien', 'gaz', 'transport', 'electricite-eau', 'loyer', 'entretien-materiel', 'autre'] },
+  { cle: 'personnel', label: 'Personnel', icon: 'user-friends', cats: ['salaires'] },
+];
+const groupeDeCategorie = (cat) => GROUPES_DEPENSES.find(g => g.cats.includes(cat))?.cle || 'frais-generaux';
+const LIBELLES_CAT_DEPENSE = {
+  emballages: 'Emballages', 'hygiene-entretien': 'Hygiène / entretien', loyer: 'Loyer / charges',
+};
+const labelCategorieDepense = (cat) => LIBELLES_CAT_DEPENSE[cat] || t(`depenses.cat_${cat}`);
 const labelModePaiement = (m) => t(`modal.mode_${m}`);
+const depEstAdmin = () => state.user?.role === 'admin';
 
 function isoDate(d) { return d.toISOString().split('T')[0]; }
 
@@ -4544,6 +4619,12 @@ function plagePeriode(periode, ref) {
   return [ref, ref];
 }
 
+function decalerJour(date, n) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return isoDate(d);
+}
+
 function syncDepensePeriodeUI() {
   const perso = document.getElementById('dep-periode').value === 'perso';
   document.getElementById('dep-ref').style.display = perso ? 'none' : '';
@@ -4551,6 +4632,7 @@ function syncDepensePeriodeUI() {
 }
 
 function plageDepensesCourante() {
+  if (!depEstAdmin()) return [decalerJour(today(), -1), today()];
   const periode = document.getElementById('dep-periode').value;
   if (periode === 'perso') {
     return [document.getElementById('dep-start').value, document.getElementById('dep-end').value];
@@ -4561,7 +4643,14 @@ function plageDepensesCourante() {
 }
 
 async function loadDepenses() {
-  syncDepensePeriodeUI();
+  const admin = depEstAdmin();
+  // Caissière : hier et aujourd'hui seulement (imposé par le serveur), pas de choix de période.
+  ['dep-periode', 'dep-ref', 'dep-perso', 'btn-load-depenses'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !admin) el.style.display = 'none';
+  });
+  document.getElementById('dep-note-caissiere').style.display = admin ? 'none' : '';
+  if (admin) syncDepensePeriodeUI();
   const [debut, fin] = plageDepensesCourante();
   if (!debut || !fin) { toast(t('depenses.choisir_periode'), 'warning'); return; }
 
@@ -4580,41 +4669,142 @@ async function loadDepenses() {
       .map(([cat, total]) => `<li><span>${escapeHtml(labelCategorieDepense(cat))}</span><strong>${fmt(total)}</strong></li>`)
       .join('') || `<li><span>${t('rapports.aucune_donnee')}</span></li>`;
 
+  // Les 4 grandes familles : ce que coûte la nourriture, les boissons, le fonctionnement, le personnel.
+  const total = data.total || 0;
+  document.getElementById('dep-groupes').innerHTML = GROUPES_DEPENSES.map(g => {
+    const m = g.cats.reduce((s, c) => s + (parCat[c] || 0), 0);
+    return `<div class="rapport-card dep-groupe dep-groupe-${g.cle}"><h3><i class="fas fa-${g.icon}"></i> ${escapeHtml(g.label)}</h3>
+      <div class="kpi-value-big">${fmt(m)}</div><div class="kpi-label-sm">${total ? Math.round((m * 100) / total) : 0} % des dépenses</div></div>`;
+  }).join('');
+
   const tbody = document.getElementById('depenses-tbody');
   if (state.depenses.length === 0) {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--gray);padding:24px">${t('depenses.aucune')}</td></tr>`;
     return;
   }
+  const detailLignes = (d) => (d.lignes?.length
+    ? `<details class="dep-lignes-resume"><summary>${d.lignes.length} produit${d.lignes.length > 1 ? 's' : ''}</summary>${d.lignes.map(l =>
+      `<div>${escapeHtml(l.article)} — ${String(l.quantite).replace('.', ',')} ${escapeHtml(l.unite)} × ${fmt(l.prixUnitaire)} = <b>${fmt(l.montant)}</b></div>`).join('')}</details>`
+    : '');
   tbody.innerHTML = state.depenses.map(d => `
     <tr>
       <td data-label="${t('common.date')}" style="font-size:.82rem">${fmtDateOnly(d.date)}</td>
-      <td data-label="${t('depenses.th_libelle')}"><strong>${escapeHtml(d.libelle)}</strong>${d.note ? `<div style="font-size:.76rem;color:var(--gray)">${escapeHtml(d.note)}</div>` : ''}</td>
-      <td data-label="${t('depenses.th_categorie')}" style="font-size:.82rem">${escapeHtml(labelCategorieDepense(d.categorie))}</td>
+      <td data-label="${t('depenses.th_libelle')}"><strong>${escapeHtml(d.libelle)}</strong>${d.fournisseur ? `<div style="font-size:.76rem;color:var(--gray)"><i class="fas fa-store"></i> ${escapeHtml(d.fournisseur)}</div>` : ''}${d.note ? `<div style="font-size:.76rem;color:var(--gray)">${escapeHtml(d.note)}</div>` : ''}${detailLignes(d)}</td>
+      <td data-label="${t('depenses.th_categorie')}" style="font-size:.82rem"><i class="fas fa-${CAT_DEPENSE_INFO[d.categorie]?.icon || 'tag'}" style="color:var(--gray)"></i> ${escapeHtml(labelCategorieDepense(d.categorie))}</td>
       <td data-label="${t('depenses.th_montant')}"><strong>${fmt(d.montant)}</strong></td>
       <td data-label="${t('depenses.th_paiement')}" style="font-size:.82rem;color:var(--gray)">${escapeHtml(labelModePaiement(d.modePaiement))}</td>
       <td data-label="${t('depenses.th_auteur')}" style="font-size:.82rem;color:var(--gray)">${escapeHtml(d.createdByNom || d.createdBy || '')}</td>
-      <td data-label="${t('common.actions')}">
+      <td data-label="${t('common.actions')}">${admin ? `
         <button class="btn btn-secondary btn-sm" onclick="openEditDepense('${d.id}')" title="${t('depenses.modifier')}"><i class="fas fa-edit"></i></button>
         <button class="btn btn-secondary btn-sm" onclick="voirHistoriqueDepense('${d.id}')" title="${t('depenses.historique')}"><i class="fas fa-history"></i></button>
-        <button class="btn btn-danger btn-sm" onclick="supprimerDepense('${d.id}')" title="${t('depenses.supprimer')}"><i class="fas fa-trash"></i></button>
+        <button class="btn btn-danger btn-sm" onclick="supprimerDepense('${d.id}')" title="${t('depenses.supprimer')}"><i class="fas fa-trash"></i></button>` : ''}
       </td>
     </tr>`).join('');
 }
 
+// ── Formulaire : catégorie en tuiles, détail des achats en lignes ──
+// Produits et fournisseurs déjà saisis : proposés pendant la frappe (mêmes noms d'une fois sur
+// l'autre = prix comparables dans la page Rentabilité).
+async function chargerSuggestionsDepense() {
+  const now = Date.now();
+  if (state.depSuggestions && now - state.depSuggestionsAt < 5 * 60_000) return state.depSuggestions;
+  const s = await api('/api/depenses/articles');
+  if (s) { state.depSuggestions = s; state.depSuggestionsAt = now; }
+  const sugg = state.depSuggestions || { articles: [], fournisseurs: [] };
+  document.getElementById('dep-articles-liste').innerHTML = sugg.articles.map(a => `<option value="${escapeHtml(a.article)}">`).join('');
+  document.getElementById('dep-fournisseurs-liste').innerHTML = sugg.fournisseurs.map(f => `<option value="${escapeHtml(f)}">`).join('');
+  return sugg;
+}
+
+function choisirCategorieDepense(cat) {
+  document.getElementById('dep-categorie').value = cat;
+  document.querySelectorAll('#dep-cats .dep-cat').forEach(b => b.classList.toggle('active', b.dataset.cat === cat));
+  const info = CAT_DEPENSE_INFO[cat] || {};
+  document.getElementById('dep-cat-exemple').innerHTML = `<i class="fas fa-lightbulb"></i> ${escapeHtml(info.exemples || '')}`;
+  // Détail proposé d'office pour le marché, les emballages et l'hygiène (sauf s'il y a déjà des lignes).
+  const avecDetail = document.getElementById('dep-avec-detail');
+  if (!document.querySelectorAll('#dep-lignes tr').length) {
+    avecDetail.checked = Boolean(info.detail);
+    syncDetailDepense();
+  }
+}
+
+function ligneDepenseHtml(l = {}) {
+  const v = (x) => (x === undefined || x === null ? '' : escapeHtml(String(x)));
+  return `<tr>
+    <td><input type="text" class="dl-article" list="dep-articles-liste" maxlength="60" value="${v(l.article)}" placeholder="Ex. Tomate"></td>
+    <td><input type="text" class="dl-qte" inputmode="decimal" value="${v(l.quantite ?? 1)}"></td>
+    <td><input type="text" class="dl-unite" list="dep-unites-liste" maxlength="15" value="${v(l.unite || 'kg')}"></td>
+    <td><input type="number" class="dl-prix" min="0" step="1" inputmode="numeric" value="${v(l.prixUnitaire)}"></td>
+    <td class="n dl-montant">—</td>
+    <td><button type="button" class="btn btn-secondary btn-sm dl-suppr" title="Retirer"><i class="fas fa-times"></i></button></td>
+  </tr>`;
+}
+
+function ajouterLigneDepense(l) {
+  document.getElementById('dep-lignes').insertAdjacentHTML('beforeend', ligneDepenseHtml(l));
+  recalculerDepense();
+}
+
+const nombreSaisi = (v) => Number(String(v || '').replace(',', '.').trim());
+
+function lignesDepenseSaisies() {
+  return [...document.querySelectorAll('#dep-lignes tr')].map(tr => ({
+    article: tr.querySelector('.dl-article').value.trim(),
+    quantite: tr.querySelector('.dl-qte').value.trim(),
+    unite: tr.querySelector('.dl-unite').value.trim(),
+    prixUnitaire: tr.querySelector('.dl-prix').value.trim(),
+  })).filter(l => l.article || l.prixUnitaire !== '');
+}
+
+function recalculerDepense() {
+  let total = 0;
+  document.querySelectorAll('#dep-lignes tr').forEach(tr => {
+    const m = Math.round(nombreSaisi(tr.querySelector('.dl-qte').value) * nombreSaisi(tr.querySelector('.dl-prix').value));
+    tr.querySelector('.dl-montant').textContent = Number.isFinite(m) && m > 0 ? fmt(m) : '—';
+    if (Number.isFinite(m)) total += m;
+  });
+  const detail = document.getElementById('dep-avec-detail').checked;
+  const montant = document.getElementById('dep-montant');
+  if (detail && lignesDepenseSaisies().some(l => l.article)) {
+    montant.value = total || '';
+    montant.readOnly = true;
+    document.getElementById('dep-montant-auto').style.display = '';
+  } else {
+    montant.readOnly = false;
+    document.getElementById('dep-montant-auto').style.display = 'none';
+  }
+}
+
+function syncDetailDepense() {
+  const detail = document.getElementById('dep-avec-detail').checked;
+  document.getElementById('dep-detail').style.display = detail ? '' : 'none';
+  if (detail && !document.querySelectorAll('#dep-lignes tr').length) {
+    for (let i = 0; i < 3; i++) ajouterLigneDepense();
+  }
+  recalculerDepense();
+}
+
 function remplirFormDepense(d) {
-  const catSelect = document.getElementById('dep-categorie');
-  catSelect.innerHTML = CATEGORIES_DEPENSES
-    .map(c => `<option value="${c}">${escapeHtml(labelCategorieDepense(c))}</option>`).join('');
+  document.getElementById('dep-cats').innerHTML = CATEGORIES_DEPENSES.map(c =>
+    `<button type="button" class="dep-cat" data-cat="${c}"><i class="fas fa-${CAT_DEPENSE_INFO[c]?.icon || 'tag'}"></i><span>${escapeHtml(labelCategorieDepense(c))}</span></button>`).join('');
   document.getElementById('dep-id').value        = d?.id || '';
   document.getElementById('dep-date').value      = d?.date || today();
   document.getElementById('dep-date').max        = today();
+  if (!depEstAdmin()) document.getElementById('dep-date').min = decalerJour(today(), -1);
   document.getElementById('dep-libelle').value   = d?.libelle || '';
-  document.getElementById('dep-categorie').value = d?.categorie || 'marche-vivres';
   document.getElementById('dep-montant').value   = d?.montant ?? '';
   document.getElementById('dep-mode').value      = d?.modePaiement || 'especes';
   document.getElementById('dep-note').value      = d?.note || '';
+  document.getElementById('dep-fournisseur').value = d?.fournisseur || '';
   document.getElementById('dep-devise').textContent = SITE.currency.label;
   document.getElementById('modal-depense-title').textContent = d ? t('depenses.modifier') : t('depenses.nouvelle');
+  document.getElementById('dep-lignes').innerHTML = '';
+  (d?.lignes || []).forEach(l => ajouterLigneDepense(l));
+  document.getElementById('dep-avec-detail').checked = Boolean(d?.lignes?.length);
+  choisirCategorieDepense(d?.categorie || 'marche-vivres');
+  syncDetailDepense();
+  chargerSuggestionsDepense();
 }
 
 function openNewDepense() { remplirFormDepense(null); openModal('depense'); }
@@ -4628,23 +4818,37 @@ window.openEditDepense = (id) => {
 
 async function saveDepense() {
   const id = document.getElementById('dep-id').value;
+  const categorie = document.getElementById('dep-categorie').value;
+  const detail = document.getElementById('dep-avec-detail').checked;
+  const lignes = detail ? lignesDepenseSaisies() : [];
+  if (lignes.some(l => !l.article)) { toast('Chaque ligne doit avoir un produit (ou videz la ligne)', 'warning'); return; }
+  if (lignes.some(l => !(nombreSaisi(l.quantite) > 0) || l.prixUnitaire === '')) { toast('Indiquez la quantité et le prix de chaque produit', 'warning'); return; }
+  let libelle = document.getElementById('dep-libelle').value.trim();
+  // Libellé laissé vide : « Marché / vivres — Tomate, Poisson… » pour que la liste reste lisible.
+  if (!libelle) {
+    libelle = labelCategorieDepense(categorie) + (lignes.length ? ` — ${lignes.slice(0, 3).map(l => l.article).join(', ')}${lignes.length > 3 ? '…' : ''}` : '');
+  }
   const body = {
     date:         document.getElementById('dep-date').value,
-    libelle:      document.getElementById('dep-libelle').value.trim(),
-    categorie:    document.getElementById('dep-categorie').value,
+    libelle:      libelle.slice(0, 120),
+    categorie,
     montant:      Number(document.getElementById('dep-montant').value),
     modePaiement: document.getElementById('dep-mode').value,
     note:         document.getElementById('dep-note').value.trim(),
+    fournisseur:  document.getElementById('dep-fournisseur').value.trim(),
+    lignes:       lignes.length ? lignes : null,
   };
-  if (!body.libelle || !(body.montant > 0) || !body.date) { toast(t('depenses.champs_requis'), 'warning'); return; }
+  if (!(body.montant > 0) || !body.date) { toast(t('depenses.champs_requis'), 'warning'); return; }
 
   showLoader();
-  const res = await api(id ? `/api/depenses/${id}` : '/api/depenses', {
+  const res = await apiEcriture(id ? `/api/depenses/${id}` : '/api/depenses', {
     method: id ? 'PUT' : 'POST', body: JSON.stringify(body),
   });
   hideLoader();
+  if (res?.queued) { closeModal('depense'); return; }
   if (!res?.id) { toast(res?.error || t('common.error'), 'error'); return; }
   toast(id ? t('depenses.modifiee') : t('depenses.creee'), 'success');
+  state.depSuggestionsAt = 0; // nouveaux produits proposés dès la prochaine saisie
   closeModal('depense');
   loadDepenses();
 }
@@ -4663,10 +4867,11 @@ window.supprimerDepense = async (id) => {
 window.voirHistoriqueDepense = (id) => {
   const d = (state.depenses || []).find(x => x.id === id);
   if (!d) return;
-  const champ = (k) => t(`depenses.champ_${k}`);
+  const champ = (k) => ({ fournisseur: 'Fournisseur', lignes: 'Détail des achats' }[k] || t(`depenses.champ_${k}`));
   const valeur = (k, v) => v === null || v === undefined || v === '' ? '—'
     : k === 'montant' ? fmt(v) : k === 'categorie' ? labelCategorieDepense(v)
-    : k === 'modePaiement' ? labelModePaiement(v) : k === 'date' ? fmtDateOnly(v) : v;
+    : k === 'modePaiement' ? labelModePaiement(v) : k === 'date' ? fmtDateOnly(v)
+    : k === 'lignes' ? (v.length ? v.map(l => `${l.article} ${l.quantite} ${l.unite} × ${l.prixUnitaire}`).join(' ; ') : '—') : v;
   const lignes = (d.historique || []).map(h => {
     const modifs = Object.entries(h.modifies || {}).map(([k, m]) =>
       `<div style="font-size:.8rem;color:var(--gray)">${escapeHtml(champ(k))} : ${escapeHtml(String(valeur(k, m.avant)))} → <strong>${escapeHtml(String(valeur(k, m.apres)))}</strong></div>`).join('');
@@ -4677,6 +4882,600 @@ window.voirHistoriqueDepense = (id) => {
   document.getElementById('modal-detail-body').innerHTML = lignes;
   openModal('detail-commande');
 };
+
+document.getElementById('dep-cats')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.dep-cat');
+  if (b) choisirCategorieDepense(b.dataset.cat);
+});
+document.getElementById('dep-avec-detail')?.addEventListener('change', syncDetailDepense);
+document.getElementById('btn-dep-ligne')?.addEventListener('click', () => ajouterLigneDepense());
+document.getElementById('dep-lignes')?.addEventListener('input', (e) => {
+  // Produit déjà acheté : on reprend son unité et son dernier prix (modifiables).
+  if (e.target.classList.contains('dl-article')) {
+    const a = (state.depSuggestions?.articles || []).find(x => x.article.toLowerCase() === e.target.value.trim().toLowerCase());
+    const tr = e.target.closest('tr');
+    if (a && tr) {
+      tr.querySelector('.dl-unite').value = a.unite || tr.querySelector('.dl-unite').value;
+      if (!tr.querySelector('.dl-prix').value) tr.querySelector('.dl-prix').value = a.dernierPrix ?? '';
+    }
+  }
+  recalculerDepense();
+});
+document.getElementById('dep-lignes')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.dl-suppr');
+  if (!b) return;
+  b.closest('tr').remove();
+  recalculerDepense();
+});
+
+// ─── RENTABILITÉ (admin) ───────────────────────────────
+// Données calculées par le serveur (server/utils/rentabilite.js) : cette partie ne fait que
+// les afficher, les exporter (Excel, PDF) et régler les prix d'achat des boissons.
+const GROUPE_LIBELLE = { nourriture: 'Nourriture', boissons: 'Boissons', 'frais-generaux': 'Frais généraux', personnel: 'Personnel' };
+const rtN = (v) => Number(v || 0).toLocaleString(SITE.currency.locale);
+const rtPct = (v) => (v === null || v === undefined ? '—' : `${String(v).replace('.', ',')} %`);
+const rtBarre = (part, max, classe = '') => `<div class="rt-barre ${classe}"><span style="width:${max > 0 ? Math.max(0, Math.min(100, (part * 100) / max)) : 0}%"></span></div>`;
+
+function plageRentabilite(cle) {
+  const auj = today();
+  if (cle === 'hier') { const h = decalerJour(auj, -1); return [h, h]; }
+  if (cle === 'semaine') return [plagePeriode('semaine', auj)[0], auj];
+  if (cle === 'mois') return [plagePeriode('mois', auj)[0], auj];
+  if (cle === 'mois-dernier') return plagePeriode('mois', decalerJour(plagePeriode('mois', auj)[0], -1));
+  return [auj, auj];
+}
+
+function initRentabilite() {
+  const d = document.getElementById('rt-debut');
+  const f = document.getElementById('rt-fin');
+  if (!d.value || !f.value) { [d.value, f.value] = plageRentabilite('mois'); }
+  d.max = today(); f.max = today();
+  loadRentabilite();
+}
+
+async function loadRentabilite() {
+  const debut = document.getElementById('rt-debut').value;
+  const fin = document.getElementById('rt-fin').value;
+  if (!debut || !fin || debut > fin) { toast('Choisissez une période valide', 'warning'); return; }
+  document.querySelectorAll('#rt-raccourcis button').forEach(b => {
+    const [a, z] = plageRentabilite(b.dataset.rtPeriode);
+    b.classList.toggle('active', a === debut && z === fin);
+  });
+  showLoader();
+  const r = await api(`/api/rentabilite?debut=${debut}&fin=${fin}`);
+  hideLoader();
+  if (!r) { toast(t('common.error'), 'error'); return; }
+  state.rentabilite = r;
+  renderRentabilite(r);
+}
+
+function rtKpi(titre, valeur, sous, icone, couleur, classeValeur = '') {
+  return `<div class="rt-kpi rt-${couleur}"><div class="rt-kpi-icone"><i class="fas fa-${icone}"></i></div>
+    <div><div class="rt-kpi-titre">${escapeHtml(titre)}</div><div class="rt-kpi-valeur ${classeValeur}">${valeur}</div>
+    <div class="rt-kpi-sous">${sous}</div></div></div>`;
+}
+
+function rtSection(titre, icone, contenu, aide = '') {
+  return `<h2 class="rapport-section-title"><i class="fas fa-${icone}"></i> ${escapeHtml(titre)}</h2>
+    ${aide ? `<p class="rapport-section-hint">${aide}</p>` : ''}${contenu}`;
+}
+
+function renderRentabilite(r) {
+  const e = escapeHtml;
+  const dev = e(SITE.currency.label);
+  const out = [];
+  const periode = r.debut === r.fin ? fmtDateOnly(r.debut) : `du ${fmtDateOnly(r.debut)} au ${fmtDateOnly(r.fin)}`;
+  out.push(`<p class="rt-periode-titre"><i class="fas fa-calendar-alt"></i> ${e(periode)} · montants en ${dev}</p>`);
+
+  // 1. Chiffres clés
+  const c = r.compte;
+  const benef = c.resultat >= 0;
+  const totalRecettes = r.recettes.nourriture + r.recettes.boissons;
+  out.push(`<div class="rt-kpis">
+    ${rtKpi('Recettes encaissées', fmt(r.recettes.total), `${r.recettes.nbVentes} facture(s) payée(s)${r.recettes.nonEncaisse ? ` · <b>${fmt(r.recettes.nonEncaisse)}</b> pas encore payées` : ''}`, 'money-bill-wave', 'vert')}
+    ${rtKpi('Dépenses', fmt(r.depenses.total), `${r.depenses.nb} dépense(s) saisie(s)`, 'wallet', 'orange')}
+    ${rtKpi(benef ? 'Bénéfice' : 'Perte', fmt(c.resultat), c.resultatPct !== null ? `${rtPct(c.resultatPct)} des recettes` : 'aucune recette', 'balance-scale', benef ? 'vert' : 'rouge', benef ? 'positif' : 'negatif')}
+    ${rtKpi('Marge brute', rtPct(c.margeBrutePct), 'ce qui reste après marché et achats de boissons', 'percentage', 'bleu')}
+  </div>
+  <div class="rt-repartition">
+    <div class="rt-repartition-barre">
+      <span class="rt-nourriture" style="width:${totalRecettes ? (r.recettes.nourriture * 100) / totalRecettes : 50}%"></span>
+      <span class="rt-boissons" style="width:${totalRecettes ? (r.recettes.boissons * 100) / totalRecettes : 50}%"></span>
+    </div>
+    <div class="rt-repartition-legende">
+      <span><i class="rt-pastille rt-nourriture"></i> Nourriture <b>${fmt(r.recettes.nourriture)}</b> (${rtPct(totalRecettes ? Math.round((r.recettes.nourriture * 1000) / totalRecettes) / 10 : null)})</span>
+      <span><i class="rt-pastille rt-boissons"></i> Boissons <b>${fmt(r.recettes.boissons)}</b> (${rtPct(totalRecettes ? Math.round((r.recettes.boissons * 1000) / totalRecettes) / 10 : null)})</span>
+      ${r.recettes.remises ? `<span>Remises <b>${fmt(r.recettes.remises)}</b></span>` : ''}
+    </div>
+  </div>`);
+
+  // 2. Pistes d'économie (en haut : c'est ce qu'il faut lire en premier)
+  const icones = { alerte: 'exclamation-triangle', attention: 'search-dollar', info: 'info-circle' };
+  out.push(rtSection('Pistes d\'économie et points à vérifier', 'lightbulb', r.pistes.length
+    ? `<div class="rt-pistes">${r.pistes.map(p => `<div class="rt-piste rt-piste-${p.niveau}"><i class="fas fa-${icones[p.niveau]}"></i>
+        <div><div class="rt-piste-titre">${e(p.titre)}</div><div class="rt-piste-texte">${e(p.texte)}</div></div>
+        ${p.montant ? `<div class="rt-piste-montant">${fmt(p.montant)}</div>` : ''}</div>`).join('')}</div>`
+    : '<div class="rt-vide"><i class="fas fa-check-circle"></i> Rien de particulier à signaler sur cette période.</div>'));
+
+  // 3. Compte de résultat
+  const maxC = Math.max(r.recettes.total, r.depenses.total, 1);
+  const fg = r.depenses.parCategorie.filter(x => x.groupe === 'frais-generaux');
+  const ligneC = (label, montant, classe = '', detail = '') => `<tr class="${classe}"><td>${label}</td><td class="n">${rtN(montant)}</td>
+    <td class="n rt-gris">${rtPct(r.recettes.total ? Math.round((Math.abs(montant) * 1000) / r.recettes.total) / 10 : null)}</td><td class="rt-col-barre">${rtBarre(Math.abs(montant), maxC, montant < 0 ? 'rt-barre-neg' : '')}</td></tr>${detail}`;
+  out.push(rtSection('Le compte de la période', 'file-invoice-dollar', `<div class="table-wrapper"><table class="data-table compact-table rt-compte">
+    <thead><tr><th></th><th class="n">Montant</th><th class="n">% des recettes</th><th></th></tr></thead><tbody>
+    ${ligneC('Recettes nourriture', r.recettes.nourriture)}
+    ${ligneC('Recettes boissons', r.recettes.boissons)}
+    ${r.recettes.remises ? ligneC('Remises accordées', r.recettes.remises) : ''}
+    ${ligneC('<b>= Recettes encaissées</b>', r.recettes.total, 'rt-total')}
+    ${ligneC('− Marché vivrier (nourriture)', -c.marcheVivrier)}
+    ${ligneC('− Achats de boissons payés', -c.achatsBoissons)}
+    ${ligneC('<b>= Marge brute</b>', c.margeBrute, 'rt-total')}
+    ${ligneC('− Frais généraux', -c.fraisGeneraux, '', fg.map(x => `<tr class="rt-sous"><td>${e(labelCategorieDepense(x.categorie))}</td><td class="n">${rtN(-x.montant)}</td><td class="n rt-gris">${rtPct(x.pctRecettes)}</td><td></td></tr>`).join(''))}
+    ${ligneC('− Personnel (salaires)', -c.personnel)}
+    ${ligneC(`<b>= ${benef ? 'Bénéfice' : 'Perte'}</b>`, c.resultat, `rt-total ${benef ? 'rt-pos' : 'rt-neg'}`)}
+    </tbody></table></div>`, 'Mêmes chiffres que le bilan de la page Rapports : factures payées − toutes les dépenses de la période.'));
+
+  // 4. Nourriture / Boissons côte à côte
+  const n = r.nourriture;
+  const b = r.boissons;
+  const [repBas, repHaut] = r.reperes.coutNourriturePct;
+  const jaugeClasse = n.coutPct === null ? '' : n.coutPct > repHaut ? 'rt-rouge' : n.coutPct > repBas ? 'rt-orange' : 'rt-vert';
+  out.push(rtSection('Rentabilité nourriture et boissons', 'utensils', `<div class="rt-duo">
+    <div class="rt-carte">
+      <h3><i class="fas fa-drumstick-bite"></i> Nourriture</h3>
+      <table class="rt-mini"><tr><td>Recettes des plats</td><td class="n">${fmt(n.ca)}</td></tr>
+        <tr><td>− Marché vivrier</td><td class="n">${fmt(n.coutMarche)}</td></tr>
+        <tr class="rt-total"><td>= Ce que rapporte la nourriture</td><td class="n ${n.marge >= 0 ? 'positif' : 'negatif'}">${fmt(n.marge)}</td></tr></table>
+      <div class="rt-jauge-titre">Coût matière : <b class="${jaugeClasse}">${rtPct(n.coutPct)}</b> <span class="rt-gris">(repère ${repBas} à ${repHaut} %)</span></div>
+      <div class="rt-jauge"><span class="${jaugeClasse}" style="width:${Math.min(100, n.coutPct || 0)}%"></span><i style="left:${repBas}%"></i><i style="left:${repHaut}%"></i></div>
+      <p class="rt-note">Pour 100 F de plats vendus, le marché a coûté ${n.coutPct === null ? '—' : `${Math.round(n.coutPct)} F`}.${n.joursVenteSansMarche && n.coutMarche ? ` ${n.joursVenteSansMarche} jour(s) de vente sans achat au marché saisi : normal si le marché sert plusieurs jours.` : ''}</p>
+    </div>
+    <div class="rt-carte">
+      <h3><i class="fas fa-wine-bottle"></i> Boissons</h3>
+      <table class="rt-mini"><tr><td>Recettes des boissons</td><td class="n">${fmt(b.ca)}</td></tr>
+        <tr><td>− Prix d'achat des bouteilles vendues</td><td class="n">${fmt(b.cout)}</td></tr>
+        <tr class="rt-total"><td>= Ce que rapportent les boissons</td><td class="n ${b.marge >= 0 ? 'positif' : 'negatif'}">${fmt(b.marge)}</td></tr></table>
+      <div class="rt-jauge-titre">Marge sur les boissons : <b>${rtPct(b.margePct)}</b></div>
+      <p class="rt-note">Achats de boissons payés sur la période : <b>${fmt(b.achatsPayes)}</b> (trésorerie : du stock acheté n'est pas forcément vendu).</p>
+      ${b.caSansCout ? `<p class="rt-avert"><i class="fas fa-exclamation-circle"></i> ${fmt(b.caSansCout)} de ventes sans prix d'achat connu (non comptées dans la marge). <a href="#" onclick="ouvrirPrixAchat(true);return false">Renseigner les prix</a></p>` : ''}
+    </div></div>`));
+
+  // 5. Boissons par type
+  const typesB = b.types;
+  out.push(rtSection('Boissons par type : eau, jus, sucreries, bière, vin…', 'glass-cheers', typesB.length ? `<div class="table-wrapper"><table class="data-table compact-table rt-types">
+    <thead><tr><th>Type</th><th class="n">Vendues</th><th class="n">Recettes</th><th class="n">Coût d'achat</th><th class="n">Marge</th><th class="n">Marge %</th><th class="n">Part des recettes boissons</th></tr></thead>
+    <tbody>${typesB.map(ty => `<tr>
+      <td><details><summary><b>${e(labelTypeBoisson(ty.type))}</b> <span class="rt-gris">(${ty.articles.length})</span></summary>
+        <table class="rt-articles"><tr><th>Boisson</th><th class="n">Qté</th><th class="n">Recettes</th><th class="n">Prix achat</th><th class="n">Marge</th></tr>
+        ${ty.articles.map(a => `<tr><td>${e(a.nom)}</td><td class="n">${rtN(a.quantite)}</td><td class="n">${rtN(a.ca)}</td>
+          <td class="n">${a.prixAchat === null ? '<span class="rt-manque">?</span>' : rtN(a.prixAchat)}</td><td class="n">${a.marge === null ? '—' : `${rtN(a.marge)} <span class="rt-gris">(${rtPct(a.margePct)})</span>`}</td></tr>`).join('')}</table></details></td>
+      <td class="n">${rtN(ty.quantite)}</td><td class="n">${rtN(ty.ca)}</td>
+      <td class="n">${rtN(ty.cout)}${ty.caSansCout ? ' <span class="rt-manque" title="Une partie des ventes sans prix d\'achat">*</span>' : ''}</td>
+      <td class="n"><b>${rtN(ty.marge)}</b></td><td class="n">${rtPct(ty.margePct)}</td>
+      <td class="n">${rtPct(ty.partCa)} ${rtBarre(ty.ca, b.ca)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td class="n">${rtN(typesB.reduce((s, x) => s + x.quantite, 0))}</td><td class="n">${rtN(b.ca)}</td><td class="n">${rtN(b.cout)}</td><td class="n">${rtN(b.marge)}</td><td class="n">${rtPct(b.margePct)}</td><td></td></tr></tfoot>
+    </table></div>${b.caSansCout ? '<p class="rapport-section-hint">* Une partie des ventes de ce type n\'a pas de prix d\'achat : sa marge n\'est calculée que sur les boissons dont le coût est connu.</p>' : ''}`
+    : '<div class="rt-vide">Aucune boisson vendue sur la période.</div>'));
+
+  // 6. Valeur du stock de boissons par type
+  if (r.stock?.parType?.length) {
+    const st = r.stock;
+    out.push(rtSection(`Stock de boissons au ${fmtDateOnly(r.fin)} : ce qu'il vaut`, 'boxes', `<div class="table-wrapper"><table class="data-table compact-table">
+      <thead><tr><th>Type</th><th class="n">Bouteilles</th><th class="n">Valeur au prix d'achat</th><th class="n">Valeur au prix de vente</th><th class="n">Marge à réaliser</th></tr></thead>
+      <tbody>${st.parType.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelTypeBoisson(p.type))}</td><td class="n">${rtN(p.bouteilles)}</td>
+        <td class="n">${rtN(p.valeurAchat)}${p.sansPrixAchat ? ` <span class="rt-manque" title="${p.sansPrixAchat} boisson(s) sans prix d'achat">*</span>` : ''}</td>
+        <td class="n">${rtN(p.valeurStock)}</td><td class="n">${rtN(p.valeurStock - p.valeurAchat)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td class="n">${rtN(st.totaux.bouteillesEnStock)}</td><td class="n">${rtN(st.totaux.valeurAchat)}</td><td class="n">${rtN(st.totaux.valeurStock)}</td><td class="n">${rtN(st.totaux.valeurStock - st.totaux.valeurAchat)}</td></tr></tfoot>
+      </table></div>`, 'D\'après les entrées, sorties et comptages de la page Stock boissons.' + (st.totaux.sansPrixAchat ? ` * ${st.totaux.sansPrixAchat} boisson(s) en stock sans prix d'achat.` : '')));
+  }
+
+  // 7. Où va l'argent
+  const deps = r.depenses.parCategorie;
+  const maxDep = Math.max(...deps.map(x => x.montant), 1);
+  out.push(rtSection('Où va l\'argent : les dépenses par poste', 'wallet', deps.length ? `<div class="table-wrapper"><table class="data-table compact-table rt-postes">
+    <thead><tr><th>Poste</th><th>Famille</th><th class="n">Montant</th><th class="n">% des dépenses</th><th class="n">% des recettes</th><th></th></tr></thead>
+    <tbody>${deps.map(x => `<tr><td><i class="fas fa-${CAT_DEPENSE_INFO[x.categorie]?.icon || 'tag'} rt-gris"></i> ${e(labelCategorieDepense(x.categorie))} <span class="rt-gris">(${x.nb})</span></td>
+      <td class="rt-gris">${e(GROUPE_LIBELLE[x.groupe] || x.groupe)}</td><td class="n"><b>${rtN(x.montant)}</b></td>
+      <td class="n">${rtPct(x.pctDepenses)}</td><td class="n">${rtPct(x.pctRecettes)}</td><td class="rt-col-barre">${rtBarre(x.montant, maxDep, 'rt-barre-dep')}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="2">Total</td><td class="n">${rtN(r.depenses.total)}</td><td class="n">100 %</td><td class="n">${rtPct(r.recettes.total ? Math.round((r.depenses.total * 1000) / r.recettes.total) / 10 : null)}</td><td></td></tr></tfoot>
+    </table></div>` : '<div class="rt-vide">Aucune dépense saisie sur la période.</div>'));
+
+  // 8. Achats détaillés
+  const ach = r.achats;
+  const nonDet = Object.entries(ach.nonDetaille || {}).filter(([cat]) => ['marche-vivres', 'emballages', 'hygiene-entretien'].includes(cat));
+  out.push(rtSection('Achats détaillés : ce qui coûte le plus', 'shopping-basket', ach.articles.length ? `
+    <div style="margin-bottom:8px"><input type="search" id="rt-achats-filtre" placeholder="Rechercher un produit" style="max-width:240px"></div>
+    <div class="table-wrapper" style="max-height:480px;overflow:auto"><table class="data-table compact-table" id="rt-achats">
+    <thead><tr><th>Produit</th><th class="n">Achats</th><th class="n">Quantité</th><th class="n">Total payé</th><th class="n">Prix moyen</th><th class="n">Moins cher</th><th class="n">Plus cher</th><th class="n">Dernier prix</th><th class="n">Écart</th><th class="n">Économie possible</th><th>Fournisseurs</th></tr></thead>
+    <tbody>${ach.articles.map(a => `<tr data-nom="${e(a.article.toLowerCase())}"><td><b>${e(a.article)}</b> <span class="rt-gris">/ ${e(a.unite)}</span></td>
+      <td class="n">${a.nbAchats}</td><td class="n">${String(a.quantite).replace('.', ',')} ${e(a.unite)}</td><td class="n"><b>${rtN(a.montant)}</b></td>
+      <td class="n">${rtN(a.prixMoyen)}</td><td class="n">${rtN(a.prixMin)}</td><td class="n">${rtN(a.prixMax)}</td><td class="n">${rtN(a.dernierPrix)}</td>
+      <td class="n ${a.ecartPct >= 15 ? 'rt-orange' : ''}">${a.nbAchats > 1 ? `${a.ecartPct} %` : '—'}</td>
+      <td class="n">${a.economiePossible ? `<b class="rt-orange">${rtN(a.economiePossible)}</b>` : '—'}</td>
+      <td class="rt-gris" style="font-size:.78rem">${e(a.fournisseurs.join(', '))}${a.meilleurFournisseur && a.fournisseurs.length > 1 ? `<br>meilleur prix : <b>${e(a.meilleurFournisseur)}</b>` : ''}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<div class="rt-vide">Aucun achat saisi avec le détail sur la période.</div>',
+    `Les dépenses saisies avec le détail (produit, quantité, prix). « Économie possible » : ce qu'on aurait gagné en payant toujours le meilleur prix observé.${nonDet.length ? ` Sans détail : ${nonDet.map(([cat, m]) => `${labelCategorieDepense(cat)} ${fmt(m)}`).join(', ')}.` : ''}`));
+
+  // 9. Nourriture par catégorie et plats qui rapportent le plus
+  if (r.recettes.nourritureParCategorie.length) {
+    out.push(rtSection('Recettes de la nourriture', 'concierge-bell', `<div class="rt-duo">
+      <div class="table-wrapper"><table class="data-table compact-table"><thead><tr><th>Catégorie</th><th class="n">Vendus</th><th class="n">Recettes</th><th class="n">Part</th></tr></thead>
+        <tbody>${r.recettes.nourritureParCategorie.map(x => `<tr><td>${e(x.categorie)}</td><td class="n">${rtN(x.quantite)}</td><td class="n">${rtN(x.ca)}</td><td class="n">${rtPct(r.recettes.nourriture ? Math.round((x.ca * 1000) / r.recettes.nourriture) / 10 : null)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="table-wrapper"><table class="data-table compact-table"><thead><tr><th>Les 10 plats qui rapportent le plus</th><th class="n">Vendus</th><th class="n">Recettes</th></tr></thead>
+        <tbody>${r.recettes.platsVendus.slice(0, 10).map(x => `<tr><td>${e(x.nom)}</td><td class="n">${rtN(x.quantite)}</td><td class="n">${rtN(x.ca)}</td></tr>`).join('')}</tbody></table></div>
+    </div>`));
+  }
+
+  // 10. Jour par jour
+  const typesJour = TYPES_BOISSON.filter(ty => r.parJour.some(j => j.parType[ty]));
+  const somme = (f) => r.parJour.reduce((s, j) => s + f(j), 0);
+  out.push(rtSection('Jour par jour : recettes, dépenses, versements', 'calendar-day', `<div class="table-wrapper" style="overflow-x:auto;max-height:520px;overflow-y:auto"><table class="data-table compact-table rt-jours">
+    <thead><tr><th>Date</th><th class="n">Nourriture</th><th class="n">Boissons</th><th class="n">Recettes du jour</th><th class="n">dont espèces</th><th class="n">Dépenses</th><th class="n">Versé en banque</th><th title="Recettes déjà couvertes par un versement">Versé ?</th>
+      ${typesJour.map(ty => `<th class="n rt-type-col">${e(labelTypeBoisson(ty))}</th>`).join('')}</tr></thead>
+    <tbody>${r.parJour.map(j => `<tr class="${j.total || j.depenses || j.verse ? '' : 'rt-jour-vide'}"><td>${e(fmtDateOnly(j.date))}</td><td class="n">${rtN(j.nourriture)}</td><td class="n">${rtN(j.boissons)}</td>
+      <td class="n"><b>${rtN(j.total)}</b></td><td class="n">${rtN(j.especes)}</td><td class="n">${rtN(j.depenses)}</td>
+      <td class="n">${j.verse ? `${rtN(j.verse)}<div class="rt-gris" style="font-size:.72rem">${e(j.versements.map(v => v.reference).join(', '))}</div>` : ''}</td>
+      <td style="text-align:center">${j.total ? (j.couvertParVersement ? '<i class="fas fa-check-circle rt-vert" title="Recettes couvertes par un versement"></i>' : '<i class="fas fa-hourglass-half rt-gris" title="Pas encore couvert par un versement"></i>') : ''}</td>
+      ${typesJour.map(ty => `<td class="n rt-type-col">${j.parType[ty] ? rtN(j.parType[ty]) : ''}</td>`).join('')}</tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td class="n">${rtN(somme(j => j.nourriture))}</td><td class="n">${rtN(somme(j => j.boissons))}</td><td class="n">${rtN(somme(j => j.total))}</td><td class="n">${rtN(somme(j => j.especes))}</td><td class="n">${rtN(somme(j => j.depenses))}</td><td class="n">${rtN(somme(j => j.verse))}</td><td></td>
+      ${typesJour.map(ty => `<td class="n rt-type-col">${rtN(somme(j => j.parType[ty] || 0))}</td>`).join('')}</tr></tfoot>
+    </table></div>`, 'À droite, les recettes boissons du jour par type (eau, jus, sucreries…).'));
+
+  // 11. Versements et caisse
+  const vs = r.versements;
+  const ca = r.caisse;
+  out.push(rtSection('Versements en banque et argent liquide', 'university', `
+    <div class="rt-caisse">
+      <div><span>Espèces encaissées</span><b>${fmt(ca.especesEncaissees)}</b></div>
+      <div><span>− Dépenses payées en espèces</span><b>${fmt(ca.depensesEspeces)}</b></div>
+      <div><span>− Versé en banque (${vs.nb})</span><b>${fmt(ca.verse)}</b></div>
+      <div class="rt-total"><span>= Espèces qui devraient être en caisse</span><b class="${ca.resteTheorique < 0 ? 'negatif' : ''}">${fmt(ca.resteTheorique)}</b></div>
+    </div>
+    ${vs.liste.length ? `<div class="table-wrapper" style="margin-top:12px"><table class="data-table compact-table">
+      <thead><tr><th>Date du dépôt</th><th>N° bordereau</th><th>Banque</th><th class="n">Montant versé</th><th>Recettes couvertes</th><th class="n">Espèces de ces jours</th><th class="n">− Dépenses espèces</th><th class="n">Attendu</th><th class="n">Écart</th></tr></thead>
+      <tbody>${vs.liste.map(v => `<tr><td>${e(fmtDateOnly(v.date))}</td><td><b>${e(v.reference)}</b></td><td>${e(v.banque)}</td><td class="n"><b>${rtN(v.montant)}</b></td>
+        <td>${v.periodeDebut ? e(v.periodeDebut === v.periodeFin ? fmtDateOnly(v.periodeDebut) : `${fmtDateOnly(v.periodeDebut)} → ${fmtDateOnly(v.periodeFin)}`) : '<span class="rt-gris">non précisé</span>'}</td>
+        <td class="n">${v.attendu === undefined ? '' : rtN(v.especesCouvertes)}</td><td class="n">${v.attendu === undefined ? '' : rtN(v.depensesEspecesCouvertes)}</td>
+        <td class="n">${v.attendu === undefined ? '' : rtN(v.attendu)}</td>
+        <td class="n">${v.ecart === undefined ? '' : `<b class="${v.ecart < 0 ? 'negatif' : v.ecart > 0 ? 'positif' : ''}">${v.ecart > 0 ? '+' : ''}${rtN(v.ecart)}</b>`}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">Total versé</td><td class="n">${rtN(vs.total)}</td><td colspan="5"></td></tr></tfoot>
+      </table></div>` : '<div class="rt-vide" style="margin-top:12px">Aucun versement enregistré sur la période. <a href="#" onclick="allerAuxVersements();return false">Enregistrer un versement</a></div>'}`,
+    'Écart négatif = moins d\'argent versé que les espèces encaissées les jours couverts, moins les dépenses payées en espèces ces jours-là.'));
+
+  document.getElementById('rt-contenu').innerHTML = out.join('');
+  document.getElementById('rt-achats-filtre')?.addEventListener('input', (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll('#rt-achats tbody tr').forEach(tr => { tr.style.display = !q || tr.dataset.nom.includes(q) ? '' : 'none'; });
+  });
+}
+
+// ── Export Excel (CSV) : toutes les sections, montants bruts pour qu'Excel puisse calculer ──
+function exportRentabiliteCSV() {
+  const r = state.rentabilite;
+  if (!r) { toast('Affichez d\'abord une période', 'warning'); return; }
+  const rows = [];
+  const section = (titre) => { if (rows.length) rows.push([]); rows.push([titre.toUpperCase()]); };
+  section('Rentabilité Cook Africa');
+  rows.push(['Période', `${r.debut} → ${r.fin}`], ['Généré le', new Date().toLocaleString()], ['Devise', SITE.currency.label]);
+
+  section('Compte de la période');
+  const c = r.compte;
+  [['Recettes nourriture', r.recettes.nourriture], ['Recettes boissons', r.recettes.boissons], ['Remises', r.recettes.remises],
+    ['Recettes encaissées', r.recettes.total], ['Marché vivrier', c.marcheVivrier], ['Achats boissons payés', c.achatsBoissons],
+    ['Marge brute', c.margeBrute], ['Frais généraux', c.fraisGeneraux], ['Personnel', c.personnel], ['Résultat', c.resultat],
+    ['Factures pas encore payées', r.recettes.nonEncaisse]].forEach(l => rows.push(l));
+
+  section('Nourriture');
+  rows.push(['Recettes', r.nourriture.ca], ['Marché vivrier', r.nourriture.coutMarche], ['Marge', r.nourriture.marge], ['Coût matière %', r.nourriture.coutPct ?? '']);
+  section('Boissons par type');
+  rows.push(['Type', 'Vendues', 'Recettes', 'Coût d\'achat', 'Marge', 'Marge %', 'Recettes sans prix d\'achat']);
+  r.boissons.types.forEach(ty => rows.push([labelTypeBoisson(ty.type), ty.quantite, ty.ca, ty.cout, ty.marge, ty.margePct ?? '', ty.caSansCout]));
+  rows.push(['Total', r.boissons.types.reduce((s, x) => s + x.quantite, 0), r.boissons.ca, r.boissons.cout, r.boissons.marge, r.boissons.margePct ?? '', r.boissons.caSansCout]);
+  section('Boissons vendues (détail)');
+  rows.push(['Type', 'Boisson', 'Vendues', 'Recettes', 'Prix d\'achat', 'Coût', 'Marge']);
+  r.boissons.types.forEach(ty => ty.articles.forEach(a => rows.push([labelTypeBoisson(ty.type), a.nom, a.quantite, a.ca, a.prixAchat ?? '', a.cout, a.marge ?? ''])));
+
+  if (r.stock?.parType?.length) {
+    section(`Stock de boissons au ${r.fin}`);
+    rows.push(['Type', 'Bouteilles', 'Valeur au prix d\'achat', 'Valeur au prix de vente']);
+    r.stock.parType.forEach(p => rows.push([labelTypeBoisson(p.type), p.bouteilles, p.valeurAchat, p.valeurStock]));
+  }
+  section('Dépenses par poste');
+  rows.push(['Poste', 'Famille', 'Nombre', 'Montant', '% des dépenses', '% des recettes']);
+  r.depenses.parCategorie.forEach(x => rows.push([labelCategorieDepense(x.categorie), GROUPE_LIBELLE[x.groupe] || x.groupe, x.nb, x.montant, x.pctDepenses ?? '', x.pctRecettes ?? '']));
+  section('Achats détaillés');
+  rows.push(['Produit', 'Unité', 'Achats', 'Quantité', 'Total payé', 'Prix moyen', 'Moins cher', 'Plus cher', 'Dernier prix', 'Écart %', 'Économie possible', 'Fournisseurs']);
+  r.achats.articles.forEach(a => rows.push([a.article, a.unite, a.nbAchats, a.quantite, a.montant, a.prixMoyen, a.prixMin, a.prixMax, a.dernierPrix, a.ecartPct, a.economiePossible, a.fournisseurs.join(', ')]));
+  section('Jour par jour');
+  rows.push(['Date', 'Nourriture', ...TYPES_BOISSON.map(labelTypeBoisson), 'Total boissons', 'Remises', 'Recettes', 'dont espèces', 'Dépenses', 'Versé en banque', 'Bordereaux']);
+  r.parJour.forEach(j => rows.push([j.date, j.nourriture, ...TYPES_BOISSON.map(ty => j.parType[ty] || 0), j.boissons, j.remises, j.total, j.especes, j.depenses, j.verse, j.versements.map(v => v.reference).join(', ')]));
+  section('Versements');
+  rows.push(['Date', 'N° bordereau', 'Banque', 'Montant', 'Recettes du', 'au', 'Espèces de ces jours', 'Dépenses espèces', 'Attendu', 'Écart', 'Note']);
+  r.versements.liste.forEach(v => rows.push([v.date, v.reference, v.banque, v.montant, v.periodeDebut || '', v.periodeFin || '', v.especesCouvertes ?? '', v.depensesEspecesCouvertes ?? '', v.attendu ?? '', v.ecart ?? '', v.note]));
+  rows.push([], ['Espèces encaissées', r.caisse.especesEncaissees], ['Dépenses payées en espèces', r.caisse.depensesEspeces], ['Versé en banque', r.caisse.verse], ['Espèces qui devraient être en caisse', r.caisse.resteTheorique]);
+  section('Pistes d\'économie');
+  r.pistes.forEach(p => rows.push([p.niveau, p.titre, p.texte, p.montant ?? '']));
+
+  const cellule = (v) => typeof v === 'number' ? String(v) : `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = rows.map(l => l.map(cellule).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: `rentabilite-cookafrica-${r.debut}_${r.fin}.csv` });
+  a.click(); URL.revokeObjectURL(url);
+}
+
+// ── Export PDF : rapport A4 imprimable (« Enregistrer au format PDF » du navigateur) ──
+function exportRentabilitePDF() {
+  const r = state.rentabilite;
+  if (!r) { toast('Affichez d\'abord une période', 'warning'); return; }
+  const w = window.open('', '_blank');
+  if (!w) { toast(t('export.pdf_popup_bloquee'), 'warning'); return; }
+  const e = escapeHtml;
+  const n = rtN;
+  const c = r.compte;
+  const periode = r.debut === r.fin ? fmtDateOnly(r.debut) : `${fmtDateOnly(r.debut)} au ${fmtDateOnly(r.fin)}`;
+  const lc = (l, m, cl = '') => `<tr class="${cl}"><td>${l}</td><td class="n">${n(m)}</td><td class="n pct">${rtPct(r.recettes.total ? Math.round((Math.abs(m) * 1000) / r.recettes.total) / 10 : null)}</td></tr>`;
+  const typesJour = TYPES_BOISSON.filter(ty => r.parJour.some(j => j.parType[ty]));
+  const joursActifs = r.parJour.filter(j => j.total || j.depenses || j.verse);
+  const html = `
+    <div class="cols">
+      <div><h2>1. Le compte</h2><table><tbody>
+        ${lc('Recettes nourriture', r.recettes.nourriture)}${lc('Recettes boissons', r.recettes.boissons)}${r.recettes.remises ? lc('Remises', r.recettes.remises) : ''}
+        ${lc('<b>= Recettes encaissées</b>', r.recettes.total, 'tot')}${lc('− Marché vivrier', -c.marcheVivrier)}${lc('− Achats boissons', -c.achatsBoissons)}
+        ${lc('<b>= Marge brute</b>', c.margeBrute, 'tot')}${lc('− Frais généraux', -c.fraisGeneraux)}${lc('− Personnel', -c.personnel)}
+        ${lc(`<b>= ${c.resultat >= 0 ? 'Bénéfice' : 'Perte'}</b>`, c.resultat, `tot ${c.resultat >= 0 ? 'pos' : 'neg'}`)}
+      </tbody></table>${r.recettes.nonEncaisse ? `<p class="note">Factures pas encore payées : ${n(r.recettes.nonEncaisse)}</p>` : ''}</div>
+      <div><h2>2. Nourriture et boissons</h2><table><thead><tr><th></th><th class="n">Nourriture</th><th class="n">Boissons</th></tr></thead><tbody>
+        <tr><td>Recettes</td><td class="n">${n(r.nourriture.ca)}</td><td class="n">${n(r.boissons.ca)}</td></tr>
+        <tr><td>Coût (marché / prix d'achat)</td><td class="n">${n(r.nourriture.coutMarche)}</td><td class="n">${n(r.boissons.cout)}</td></tr>
+        <tr class="tot"><td>Ce que ça rapporte</td><td class="n">${n(r.nourriture.marge)}</td><td class="n">${n(r.boissons.marge)}</td></tr>
+        <tr><td>Coût matière / marge %</td><td class="n">${rtPct(r.nourriture.coutPct)}</td><td class="n">${rtPct(r.boissons.margePct)}</td></tr>
+      </tbody></table>${r.boissons.caSansCout ? `<p class="note">${n(r.boissons.caSansCout)} de boissons vendues sans prix d'achat (non comptées dans la marge).</p>` : ''}</div>
+    </div>
+    <div class="cols">
+      <div><h2>3. Boissons par type</h2><table><thead><tr><th>Type</th><th class="n">Qté</th><th class="n">Recettes</th><th class="n">Coût</th><th class="n">Marge</th><th class="n">%</th></tr></thead><tbody>
+        ${r.boissons.types.map(ty => `<tr><td>${e(labelTypeBoisson(ty.type))}</td><td class="n">${n(ty.quantite)}</td><td class="n">${n(ty.ca)}</td><td class="n">${n(ty.cout)}</td><td class="n">${n(ty.marge)}</td><td class="n">${rtPct(ty.margePct)}</td></tr>`).join('') || '<tr><td colspan="6" class="vide">Aucune</td></tr>'}
+      </tbody></table>
+      ${r.stock?.parType?.length ? `<h3>Stock au ${e(fmtDateOnly(r.fin))}</h3><table><thead><tr><th>Type</th><th class="n">Bout.</th><th class="n">Au coût</th><th class="n">À la vente</th></tr></thead><tbody>
+        ${r.stock.parType.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelTypeBoisson(p.type))}</td><td class="n">${n(p.bouteilles)}</td><td class="n">${n(p.valeurAchat)}</td><td class="n">${n(p.valeurStock)}</td></tr>`).join('')}
+        <tr class="tot"><td>Total</td><td class="n">${n(r.stock.totaux.bouteillesEnStock)}</td><td class="n">${n(r.stock.totaux.valeurAchat)}</td><td class="n">${n(r.stock.totaux.valeurStock)}</td></tr></tbody></table>` : ''}</div>
+      <div><h2>4. Où va l'argent</h2><table><thead><tr><th>Poste</th><th class="n">Montant</th><th class="n">% dép.</th><th class="n">% rec.</th></tr></thead><tbody>
+        ${r.depenses.parCategorie.map(x => `<tr><td>${e(labelCategorieDepense(x.categorie))}</td><td class="n">${n(x.montant)}</td><td class="n">${rtPct(x.pctDepenses)}</td><td class="n">${rtPct(x.pctRecettes)}</td></tr>`).join('') || '<tr><td colspan="4" class="vide">Aucune dépense</td></tr>'}
+        <tr class="tot"><td>Total</td><td class="n">${n(r.depenses.total)}</td><td></td><td></td></tr></tbody></table>
+      ${r.achats.articles.length ? `<h3>Produits qui coûtent le plus</h3><table><thead><tr><th>Produit</th><th class="n">Total</th><th class="n">Prix min–max</th><th class="n">Économie poss.</th></tr></thead><tbody>
+        ${r.achats.articles.slice(0, 10).map(a => `<tr><td>${e(a.article)} / ${e(a.unite)}</td><td class="n">${n(a.montant)}</td><td class="n">${n(a.prixMin)}–${n(a.prixMax)}</td><td class="n">${a.economiePossible ? n(a.economiePossible) : ''}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+    </div>
+    <h2>5. Jour par jour</h2>
+    <table><thead><tr><th>Date</th><th class="n">Nourriture</th>${typesJour.map(ty => `<th class="n">${e(labelTypeBoisson(ty))}</th>`).join('')}<th class="n">Boissons</th><th class="n">Recettes</th><th class="n">Espèces</th><th class="n">Dépenses</th><th class="n">Versé</th><th>Bordereau</th></tr></thead><tbody>
+      ${joursActifs.map(j => `<tr><td>${e(fmtDateOnly(j.date))}</td><td class="n">${n(j.nourriture)}</td>${typesJour.map(ty => `<td class="n">${j.parType[ty] ? n(j.parType[ty]) : ''}</td>`).join('')}<td class="n">${n(j.boissons)}</td><td class="n"><b>${n(j.total)}</b></td><td class="n">${n(j.especes)}</td><td class="n">${n(j.depenses)}</td><td class="n">${j.verse ? n(j.verse) : ''}</td><td>${e(j.versements.map(v => v.reference).join(', '))}</td></tr>`).join('') || `<tr><td colspan="${8 + typesJour.length}" class="vide">Aucune activité</td></tr>`}
+    </tbody></table>
+    <h2>6. Versements en banque</h2>
+    <table><thead><tr><th>Dépôt</th><th>Bordereau</th><th class="n">Montant</th><th>Recettes couvertes</th><th class="n">Attendu</th><th class="n">Écart</th></tr></thead><tbody>
+      ${r.versements.liste.map(v => `<tr><td>${e(fmtDateOnly(v.date))}</td><td>${e(v.reference)}${v.banque ? ` (${e(v.banque)})` : ''}</td><td class="n">${n(v.montant)}</td><td>${v.periodeDebut ? `${e(fmtDateOnly(v.periodeDebut))} → ${e(fmtDateOnly(v.periodeFin))}` : '—'}</td><td class="n">${v.attendu === undefined ? '' : n(v.attendu)}</td><td class="n">${v.ecart === undefined ? '' : n(v.ecart)}</td></tr>`).join('') || '<tr><td colspan="6" class="vide">Aucun versement</td></tr>'}
+    </tbody></table>
+    <p class="note">Espèces encaissées ${n(r.caisse.especesEncaissees)} − dépenses en espèces ${n(r.caisse.depensesEspeces)} − versé ${n(r.caisse.verse)} = <b>${n(r.caisse.resteTheorique)}</b> qui devraient être en caisse.</p>
+    ${r.pistes.length ? `<h2>7. Pistes d'économie</h2><ul class="pistes">${r.pistes.map(p => `<li class="${p.niveau}"><b>${e(p.titre)}</b> — ${e(p.texte)}</li>`).join('')}</ul>` : ''}`;
+
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Rentabilité ${e(r.debut)} – ${e(r.fin)}</title><style>
+    @page { size: A4; margin: 10mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 9.5pt; margin: 0 auto; width: 190mm; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111; padding-bottom: 4px; margin-bottom: 6px; }
+    header h1 { font-size: 15pt; margin: 0; } header .meta { text-align: right; font-size: 9pt; }
+    h2 { font-size: 11pt; margin: 9px 0 4px; border-left: 4px solid #c0392b; padding-left: 6px; }
+    h3 { font-size: 9.5pt; margin: 6px 0 3px; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 3px; }
+    tr { page-break-inside: avoid; } thead { display: table-header-group; }
+    th, td { border: 1px solid #aaa; padding: 2px 4px; text-align: left; vertical-align: top; }
+    th { background: #eee; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .n { text-align: right; white-space: nowrap; } .pct { color: #555; }
+    .tot td { font-weight: bold; border-top: 2px solid #111; }
+    .pos td:nth-child(2) { color: #0a6b2d; } .neg td:nth-child(2) { color: #b00020; }
+    .vide { text-align: center; color: #666; font-style: italic; }
+    .note { font-size: 8.5pt; color: #444; margin: 2px 0; }
+    ul.pistes { margin: 0; padding-left: 16px; } ul.pistes li { margin-bottom: 2px; }
+    ul.pistes li.alerte b { color: #b00020; } ul.pistes li.attention b { color: #b45309; }
+    footer { margin-top: 8px; font-size: 7.5pt; color: #666; border-top: 1px solid #ccc; padding-top: 3px; }
+  </style></head><body>
+    <header><div><h1>Rentabilité — Cook Africa</h1><div>Montants en ${e(SITE.currency.label)}</div></div>
+      <div class="meta">Période : <b>${e(periode)}</b><br>Généré le ${e(new Date().toLocaleString(SITE.currency.locale))}</div></header>
+    ${html}
+    <footer>Recettes = factures payées (date de la commande). Coût des boissons = quantité vendue × prix d'achat. Résultat identique au bilan de la page Rapports.</footer>
+  </body></html>`);
+  w.document.close();
+  setTimeout(() => {
+    try { ajusterALaPage(w.document); } catch { /* imprimé à taille normale */ }
+    try { w.focus(); w.print(); } catch { /* l'utilisateur imprime à la main */ }
+  }, 400);
+}
+
+// ── Prix d'achat des boissons (tableau) ──
+window.ouvrirPrixAchat = async (seulementManquants = false) => {
+  showLoader();
+  const menu = await api('/api/menu');
+  hideLoader();
+  if (!menu) { toast(t('common.error'), 'error'); return; }
+  state.paBoissons = menu.filter(m => m.categorie === 'Boissons')
+    .sort((a, b) => TYPES_BOISSON.indexOf(a.typeBoisson || 'autre') - TYPES_BOISSON.indexOf(b.typeBoisson || 'autre') || a.nom.localeCompare(b.nom, 'fr'));
+  document.getElementById('pa-manquants').checked = Boolean(seulementManquants);
+  document.getElementById('pa-recherche').value = '';
+  document.getElementById('pa-tbody').innerHTML = state.paBoissons.map(m => `<tr data-id="${m.id}" data-nom="${escapeHtml(m.nom.toLowerCase())}" data-prix="${Number(m.prix) || 0}">
+    <td>${escapeHtml(m.nom)}</td><td class="rt-gris">${m.typeBoisson ? escapeHtml(labelTypeBoisson(m.typeBoisson)) : 'auto'}</td>
+    <td class="n">${rtN(m.prix)}</td>
+    <td><input type="number" class="pa-prix" min="0" step="1" inputmode="numeric" value="${m.prixAchat ?? ''}" data-avant="${m.prixAchat ?? ''}"></td>
+    <td class="n pa-marge"></td></tr>`).join('');
+  document.querySelectorAll('#pa-tbody tr').forEach(majMargePrixAchat);
+  filtrerPrixAchat();
+  openModal('prix-achat');
+};
+
+function majMargePrixAchat(tr) {
+  const prix = Number(tr.dataset.prix);
+  const v = tr.querySelector('.pa-prix').value.trim();
+  const cell = tr.querySelector('.pa-marge');
+  if (v === '') { cell.innerHTML = '<span class="rt-manque">prix d\'achat ?</span>'; return; }
+  const marge = prix - Number(v);
+  cell.innerHTML = `<span class="${marge > 0 ? '' : 'negatif'}">${rtN(marge)} (${prix ? Math.round((marge * 100) / prix) : 0} %)</span>`;
+}
+
+function filtrerPrixAchat() {
+  const q = document.getElementById('pa-recherche').value.trim().toLowerCase();
+  const manquants = document.getElementById('pa-manquants').checked;
+  document.querySelectorAll('#pa-tbody tr').forEach(tr => {
+    const vide = tr.querySelector('.pa-prix').value.trim() === '';
+    tr.style.display = (!q || tr.dataset.nom.includes(q)) && (!manquants || vide || tr.querySelector('.pa-prix') === document.activeElement) ? '' : 'none';
+  });
+}
+
+async function enregistrerPrixAchat() {
+  const prix = [...document.querySelectorAll('#pa-tbody tr')]
+    .map(tr => ({ tr, input: tr.querySelector('.pa-prix') }))
+    .filter(({ input }) => input.value.trim() !== input.dataset.avant)
+    .map(({ tr, input }) => ({ menuItemId: tr.dataset.id, prixAchat: input.value.trim() === '' ? null : Number(input.value) }));
+  if (!prix.length) { closeModal('prix-achat'); return; }
+  showLoader();
+  const res = await apiEcriture('/api/rentabilite/prix-achat', { method: 'PUT', body: JSON.stringify({ prix }) });
+  hideLoader();
+  if (!res || res.error) { toast(res?.error || t('common.error'), 'error'); return; }
+  toast(res.message || 'Prix enregistrés', 'success');
+  closeModal('prix-achat');
+  if (state.currentPage === 'rentabilite' && state.rentabilite) loadRentabilite();
+}
+
+document.getElementById('btn-rt-afficher')?.addEventListener('click', loadRentabilite);
+document.getElementById('rt-raccourcis')?.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-rt-periode]');
+  if (!b) return;
+  [document.getElementById('rt-debut').value, document.getElementById('rt-fin').value] = plageRentabilite(b.dataset.rtPeriode);
+  loadRentabilite();
+});
+document.getElementById('btn-rt-csv')?.addEventListener('click', exportRentabiliteCSV);
+document.getElementById('btn-rt-pdf')?.addEventListener('click', exportRentabilitePDF);
+document.getElementById('btn-rt-prix')?.addEventListener('click', () => ouvrirPrixAchat(false));
+document.getElementById('btn-pa-enregistrer')?.addEventListener('click', enregistrerPrixAchat);
+document.getElementById('pa-recherche')?.addEventListener('input', filtrerPrixAchat);
+document.getElementById('pa-manquants')?.addEventListener('change', filtrerPrixAchat);
+document.getElementById('pa-tbody')?.addEventListener('input', (ev) => {
+  const tr = ev.target.closest('tr');
+  if (tr) majMargePrixAchat(tr);
+});
+
+// ─── VERSEMENTS EN BANQUE ──────────────────────────────
+// Admin : toute période, modification et suppression. Caissière : saisie et liste d'hier et
+// d'aujourd'hui (le serveur l'impose, routes/versements.js).
+async function loadVersements() {
+  const admin = depEstAdmin();
+  document.querySelector('#page-versements .vs-periode').style.display = admin ? 'inline-flex' : 'none';
+  const d = document.getElementById('vs-debut');
+  const f = document.getElementById('vs-fin');
+  if (!d.value || !f.value) { d.value = plagePeriode('mois', today())[0]; f.value = today(); }
+  const debut = admin ? d.value : decalerJour(today(), -1);
+  const fin = admin ? f.value : today();
+  const data = await api(`/api/versements?debut=${debut}&fin=${fin}`);
+  if (!data) return;
+  state.versements = data.versements || [];
+  document.getElementById('vs-total').textContent = fmt(data.total);
+  document.getElementById('vs-nb').textContent = `${state.versements.length} versement(s) · ${debut === fin ? fmtDateOnly(debut) : `du ${fmtDateOnly(debut)} au ${fmtDateOnly(fin)}`}`;
+  const tbody = document.getElementById('vs-tbody');
+  if (!state.versements.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray);padding:24px">Aucun versement sur cette période</td></tr>';
+    return;
+  }
+  tbody.innerHTML = state.versements.map(v => `<tr>
+    <td>${fmtDateOnly(v.date)}</td><td><strong>${escapeHtml(v.reference)}</strong>${v.note ? `<div style="font-size:.76rem;color:var(--gray)">${escapeHtml(v.note)}</div>` : ''}</td>
+    <td>${escapeHtml(v.banque || '')}</td><td><strong>${fmt(v.montant)}</strong></td>
+    <td>${v.periodeDebut ? escapeHtml(v.periodeDebut === v.periodeFin ? fmtDateOnly(v.periodeDebut) : `${fmtDateOnly(v.periodeDebut)} → ${fmtDateOnly(v.periodeFin)}`) : '<span style="color:var(--gray)">—</span>'}</td>
+    <td style="font-size:.82rem;color:var(--gray)">${escapeHtml(v.createdByNom || v.createdBy || '')}</td>
+    <td>${admin ? `<button class="btn btn-secondary btn-sm" onclick="modifierVersement('${v.id}')" title="Modifier"><i class="fas fa-edit"></i></button>
+      <button class="btn btn-danger btn-sm" onclick="supprimerVersement('${v.id}')" title="Supprimer"><i class="fas fa-trash"></i></button>` : ''}</td></tr>`).join('');
+}
+
+// Jours couverts proposés : à partir du lendemain du dernier jour déjà versé, jusqu'à hier.
+async function periodeVersementProposee() {
+  const auj = today();
+  const hier = decalerJour(auj, -1);
+  let recents = state.versements || [];
+  if (depEstAdmin()) {
+    const data = await api(`/api/versements?debut=${decalerJour(auj, -60)}&fin=${auj}`);
+    if (data?.versements) recents = data.versements;
+  }
+  const derniers = recents.map(v => v.periodeFin).filter(Boolean).sort();
+  const dernier = derniers[derniers.length - 1];
+  let debut = dernier ? decalerJour(dernier, 1) : hier;
+  let fin = hier;
+  if (debut > fin) { debut = auj; fin = auj; }
+  const banques = [...new Set(recents.map(v => v.banque).filter(Boolean))];
+  return { debut, fin, banques };
+}
+
+async function remplirFormVersement(v) {
+  document.getElementById('modal-versement-title').textContent = v ? 'Modifier le versement' : 'Nouveau versement';
+  document.getElementById('vs-id').value = v?.id || '';
+  document.getElementById('vs-date').value = v?.date || today();
+  document.getElementById('vs-date').max = today();
+  if (!depEstAdmin()) document.getElementById('vs-date').min = decalerJour(today(), -1);
+  document.getElementById('vs-reference').value = v?.reference || '';
+  document.getElementById('vs-montant').value = v?.montant ?? '';
+  document.getElementById('vs-banque').value = v?.banque || '';
+  document.getElementById('vs-note').value = v?.note || '';
+  document.querySelectorAll('.vs-devise').forEach(el => { el.textContent = SITE.currency.label; });
+  document.getElementById('vs-periode-debut').value = v?.periodeDebut || '';
+  document.getElementById('vs-periode-fin').value = v?.periodeFin || '';
+  if (!v) {
+    const p = await periodeVersementProposee();
+    document.getElementById('vs-periode-debut').value = p.debut;
+    document.getElementById('vs-periode-fin').value = p.fin;
+    document.getElementById('vs-banques-liste').innerHTML = p.banques.map(b => `<option value="${escapeHtml(b)}">`).join('');
+    if (p.banques.length === 1) document.getElementById('vs-banque').value = p.banques[0];
+  }
+}
+
+async function enregistrerVersement() {
+  const id = document.getElementById('vs-id').value;
+  const body = {
+    date: document.getElementById('vs-date').value,
+    reference: document.getElementById('vs-reference').value.trim(),
+    montant: Number(document.getElementById('vs-montant').value),
+    banque: document.getElementById('vs-banque').value.trim(),
+    periodeDebut: document.getElementById('vs-periode-debut').value || null,
+    periodeFin: document.getElementById('vs-periode-fin').value || null,
+    note: document.getElementById('vs-note').value.trim(),
+  };
+  if (!body.date || !body.reference || !(body.montant > 0)) { toast('Date, n° de bordereau et montant sont obligatoires', 'warning'); return; }
+  showLoader();
+  const res = await apiEcriture(id ? `/api/versements/${id}` : '/api/versements', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+  hideLoader();
+  if (res?.queued) { closeModal('versement'); return; }
+  if (!res?.id) { toast(res?.error || t('common.error'), 'error'); return; }
+  toast(id ? 'Versement modifié' : 'Versement enregistré', 'success');
+  closeModal('versement');
+  loadVersements();
+}
+
+window.modifierVersement = async (id) => {
+  const v = (state.versements || []).find(x => x.id === id);
+  if (!v) return;
+  await remplirFormVersement(v);
+  openModal('versement');
+};
+
+window.supprimerVersement = async (id) => {
+  const v = (state.versements || []).find(x => x.id === id);
+  if (!v) return;
+  const ok = await confirmDialog(`Supprimer le versement ${v.reference} de ${fmt(v.montant)} ? Il reste consultable dans la base.`, { danger: true });
+  if (!ok) return;
+  const res = await apiEcriture(`/api/versements/${id}`, { method: 'DELETE' });
+  if (!res?.message) { toast(res?.error || t('common.error'), 'error'); return; }
+  toast('Versement supprimé', 'warning');
+  loadVersements();
+};
+
+window.allerAuxVersements = () => navigateTo('versements');
+document.getElementById('btn-vs-afficher')?.addEventListener('click', loadVersements);
+document.getElementById('btn-vs-nouveau')?.addEventListener('click', async () => { await remplirFormVersement(null); openModal('versement'); });
+document.getElementById('btn-vs-enregistrer')?.addEventListener('click', enregistrerVersement);
 
 // ─── BILAN & SUR PLACE / À EMPORTER (page Rapports) ────
 // Par défaut le mois en cours : le bilan exige une période (pas de relecture de tout

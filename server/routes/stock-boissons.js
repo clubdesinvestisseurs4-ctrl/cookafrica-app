@@ -26,6 +26,23 @@ const tousMouvements = () => cache.remember('stock-boissons:mouvements', 5 * 60_
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
 
+// Un prix d'achat saisi à une entrée devient le prix d'achat de la boisson dans le menu (celui de
+// la rentabilité), sauf si le menu a déjà un prix plus récent que cette entrée.
+async function reporterPrixAchat(lignes, date, boissons) {
+  const batch = db.batch();
+  let n = 0;
+  for (const l of lignes || []) {
+    if (l.prixAchat === null || l.prixAchat === undefined) continue;
+    const m = boissons.get(l.menuItemId);
+    if (!m || (m.prixAchatMaj && m.prixAchatMaj > date) || m.prixAchat === l.prixAchat) continue;
+    batch.update(db.collection('menu').doc(m.id), { prixAchat: Math.round(l.prixAchat), prixAchatMaj: date });
+    n += 1;
+  }
+  if (!n) return;
+  await batch.commit();
+  cache.del('menu:list', 'public:menu');
+}
+
 function lirePeriode(q) {
   const debut = q.debut || today();
   const fin = q.fin || debut;
@@ -69,6 +86,8 @@ router.post('/mouvements', async (req, res) => {
     };
     const ref = await db.collection(COLL).add(doc);
     cache.del('stock-boissons:mouvements');
+    cache.delPrefix('rentabilite:');
+    if (doc.sens === 'entree') await reporterPrixAchat(doc.lignes, doc.date, boissons);
     res.status(201).json({ id: ref.id, ...doc });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -94,6 +113,8 @@ router.put('/mouvements/:id', async (req, res) => {
     };
     await ref.update(maj);
     cache.del('stock-boissons:mouvements');
+    cache.delPrefix('rentabilite:');
+    if (data.sens === 'entree') await reporterPrixAchat(data.lignes, data.date, boissons);
     res.json({ id: ref.id, ...avant, ...data, modifieAt: maj.modifieAt });
   } catch (err) {
     res.status(500).json({ error: err.message });

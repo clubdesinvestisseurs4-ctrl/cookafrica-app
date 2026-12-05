@@ -9,14 +9,26 @@ const router = express.Router();
 
 // Le menu ne change quasiment jamais dans la journée (contrairement aux commandes) :
 // TTL large, invalidé explicitement à chaque écriture ci-dessous.
-function invalidate() { cache.del('menu:list', 'public:menu'); }
+function invalidate() { cache.del('menu:list', 'public:menu'); cache.delPrefix('rentabilite:'); }
+
+// Prix d'achat (coût d'une bouteille, d'une portion) : sert au calcul de la rentabilité.
+// '' / null = inconnu. Retourne { value } ou { error } ; { absent } si le champ n'est pas envoyé.
+function validerPrixAchat(v) {
+  if (v === undefined) return { absent: true };
+  if (v === '' || v === null) return { value: null };
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 10_000_000) return { error: "Prix d'achat invalide" };
+  return { value: Math.round(n) };
+}
 
 // GET /api/menu
 router.get('/', authenticateToken, async (req, res) => {
   try {
     // Après un redémarrage de Render, tous les postes rechargent le menu en même temps :
     // une seule lecture Firestore pour tous (voir cache.remember).
-    res.json(await menuEnCache());
+    // Le prix d'achat ne regarde que l'admin (marges) : retiré pour les autres postes.
+    const menu = await menuEnCache();
+    res.json(req.user.role === 'admin' ? menu : menu.map(({ prixAchat, prixAchatMaj, ...m }) => m));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -31,7 +43,10 @@ router.post('/', authenticateToken, requireRole('admin'), async (req, res) => {
     }
     const typeBoisson = validerTypeBoisson(req.body.typeBoisson);
     if (typeBoisson.error) return res.status(400).json({ error: typeBoisson.error });
+    const prixAchat = validerPrixAchat(req.body.prixAchat);
+    if (prixAchat.error) return res.status(400).json({ error: prixAchat.error });
     const data = {
+      prixAchat: prixAchat.value ?? null,
       // Type de boisson (eau, jus, vin…) pour le rapport ; null = déduit du nom.
       typeBoisson: typeBoisson.value ?? null,
       nom: nom.trim(),
@@ -65,6 +80,10 @@ router.put('/:id', authenticateToken, requireRole('admin'), async (req, res) => 
     const typeBoisson = validerTypeBoisson(update.typeBoisson);
     if (typeBoisson.error) return res.status(400).json({ error: typeBoisson.error });
     if (!typeBoisson.absent) update.typeBoisson = typeBoisson.value;
+    const prixAchat = validerPrixAchat(update.prixAchat);
+    if (prixAchat.error) return res.status(400).json({ error: prixAchat.error });
+    delete update.prixAchatMaj;
+    if (!prixAchat.absent) { update.prixAchat = prixAchat.value; update.prixAchatMaj = new Date().toISOString().slice(0, 10); }
     await db.collection('menu').doc(req.params.id).update(update);
     invalidate();
     res.json({ id: req.params.id, ...update });
@@ -121,3 +140,4 @@ router.post('/seed', authenticateToken, requireRole('admin'), async (req, res) =
 });
 
 module.exports = router;
+module.exports.validerPrixAchat = validerPrixAchat;
