@@ -3,8 +3,12 @@
 // banque), le montant et, si on le précise, les jours de recettes qu'il couvre (ex. versement
 // du lundi = recettes du vendredi au dimanche). Le rapport de rentabilité rapproche alors le
 // versement des recettes de ces jours-là.
+// Toute la recette en espèces est versée : les dépenses sont payées à part (retraits en
+// banque ou argent du patron), elles ne sont pas déduites de ce qui doit être versé.
 // Comme les dépenses : jamais effacé (suppression douce) et chaque changement est historisé.
 // Logique pure, testée dans test/rentabilite.test.js.
+
+const { estEncaissee } = require('./bilan');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REFERENCE_MAX = 40;
@@ -60,6 +64,19 @@ function validerVersement(body, { partiel = false, today } = {}) {
   return { data };
 }
 
+// Ce qui doit être versé pour des jours de recettes : les factures payées en espèces de ces
+// jours. Les autres paiements (mobile money, carte, virement) ne passent pas par la caisse.
+function especesAVerser(factures, debut, fin) {
+  let especes = 0;
+  let autres = 0;
+  for (const f of factures || []) {
+    if (!estEncaissee(f) || f.date < debut || f.date > fin) continue;
+    if ((f.modePaiement || 'especes') === 'especes') especes += f.total || 0;
+    else autres += f.total || 0;
+  }
+  return { especes, autres };
+}
+
 function entreeHistorique(action, user, now, avant = {}, apres = {}) {
   const modifies = {};
   for (const k of CHAMPS_MODIFIABLES) {
@@ -71,4 +88,4 @@ function entreeHistorique(action, user, now, avant = {}, apres = {}) {
   };
 }
 
-module.exports = { validerVersement, entreeHistorique, CHAMPS_MODIFIABLES };
+module.exports = { validerVersement, especesAVerser, entreeHistorique, CHAMPS_MODIFIABLES };

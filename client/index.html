@@ -608,66 +608,48 @@
       <!-- ── RENTABILITÉ (admin) ───────────────── -->
       <section id="page-rentabilite" class="page">
         <div class="page-actions rt-outils">
-          <div class="rt-raccourcis" id="rt-raccourcis">
-            <button class="btn btn-secondary btn-sm" data-rt-periode="jour">Aujourd'hui</button>
-            <button class="btn btn-secondary btn-sm" data-rt-periode="hier">Hier</button>
-            <button class="btn btn-secondary btn-sm" data-rt-periode="semaine">Cette semaine</button>
-            <button class="btn btn-secondary btn-sm" data-rt-periode="mois">Ce mois</button>
-            <button class="btn btn-secondary btn-sm" data-rt-periode="mois-dernier">Mois dernier</button>
-          </div>
           <span class="rt-dates">
-            <input type="date" id="rt-debut"><span style="color:var(--gray)">–</span><input type="date" id="rt-fin">
-            <button class="btn btn-primary" id="btn-rt-afficher"><i class="fas fa-sync"></i> Afficher</button>
+            <select id="rt-periode">
+              <option value="mois">Ce mois</option>
+              <option value="mois-dernier">Mois dernier</option>
+              <option value="semaine">Cette semaine</option>
+              <option value="hier">Hier</option>
+              <option value="jour">Aujourd'hui</option>
+              <option value="perso">Autres dates…</option>
+            </select>
+            <span id="rt-perso" style="display:none;align-items:center;gap:6px">
+              <input type="date" id="rt-debut"><span class="rt-gris">au</span><input type="date" id="rt-fin">
+            </span>
           </span>
           <span class="rt-actions">
-            <button class="btn btn-secondary" id="btn-rt-prix" title="Prix d'achat et prix de vente de chaque boisson"><i class="fas fa-tags"></i> Prix d'achat des boissons</button>
-            <button class="btn btn-secondary" id="btn-rt-csv" title="Tout le rapport, ouvrable dans Excel"><i class="fas fa-file-csv"></i> Excel</button>
-            <button class="btn btn-secondary" id="btn-rt-pdf" title="Rapport A4 à imprimer ou enregistrer en PDF"><i class="fas fa-file-pdf"></i> PDF</button>
+            <button class="btn btn-secondary btn-sm" id="btn-rt-prix">Prix d'achat des boissons</button>
+            <button class="btn btn-secondary btn-sm" id="btn-rt-csv"><i class="fas fa-file-excel"></i> Excel</button>
+            <button class="btn btn-secondary btn-sm" id="btn-rt-pdf"><i class="fas fa-print"></i> PDF</button>
           </span>
         </div>
-        <details class="aide-page">
-          <summary><i class="fas fa-question-circle"></i> Comment lire cette page ?</summary>
-          <ol>
-            <li><b>Recettes</b> : l'argent encaissé (factures payées), séparé entre <b>nourriture</b> (plats, accompagnements…) et <b>boissons</b> (eau, jus, sucreries, bière, vin…).</li>
-            <li><b>Nourriture</b> : recettes des plats − <b>marché vivrier</b>. Le pourcentage « coût matière » dit combien coûte le marché pour 100 F de plats vendus (repère : 30 à 40 %).</li>
-            <li><b>Boissons</b> : recettes − prix d'achat des bouteilles vendues. Le prix d'achat se règle avec le bouton <i>Prix d'achat des boissons</i> (ou il est repris des entrées du stock boissons).</li>
-            <li><b>Frais généraux</b> : emballages (bols, sachets, film), hygiène (Kleenex, Omo), gaz, transport, électricité, loyer…</li>
-            <li><b>Pistes d'économie</b> : les constats chiffrés, du plus important au moins important — produits payés à des prix très différents, boissons vendues à perte, versements incomplets…</li>
-            <li><b>Achats détaillés</b> : quand une dépense est saisie avec le détail (produit, quantité, prix), on voit ici ce qui coûte le plus et les écarts de prix : c'est la base pour négocier ou changer de fournisseur.</li>
-          </ol>
-        </details>
-        <div id="rt-contenu"><div class="empty-state"><i class="fas fa-chart-pie"></i><p>Choisissez une période puis « Afficher ».</p></div></div>
+        <nav class="rt-onglets" id="rt-onglets">
+          <button data-rt-onglet="resume" class="active">Résumé</button>
+          <button data-rt-onglet="boissons">Boissons</button>
+          <button data-rt-onglet="depenses">Dépenses et achats</button>
+          <button data-rt-onglet="banque">Banque</button>
+          <button data-rt-onglet="jours">Jour par jour</button>
+        </nav>
+        <div id="rt-contenu"><p class="rt-vide">Chargement…</p></div>
       </section>
 
       <!-- ── VERSEMENTS BANCAIRES ──────────────── -->
       <section id="page-versements" class="page">
         <div class="page-actions">
           <span class="vs-periode" style="display:inline-flex;gap:6px;align-items:center">
-            <label style="font-size:.85rem;color:var(--gray)">Du</label><input type="date" id="vs-debut">
-            <label style="font-size:.85rem;color:var(--gray)">au</label><input type="date" id="vs-fin">
-            <button class="btn btn-secondary" id="btn-vs-afficher"><i class="fas fa-filter"></i> Afficher</button>
+            <input type="date" id="vs-debut"><span class="rt-gris">au</span><input type="date" id="vs-fin">
+            <button class="btn btn-secondary" id="btn-vs-afficher">Afficher</button>
           </span>
           <button class="btn btn-primary" id="btn-vs-nouveau"><i class="fas fa-plus"></i> Nouveau versement</button>
         </div>
-        <details class="aide-page">
-          <summary><i class="fas fa-question-circle"></i> Comment enregistrer un versement ?</summary>
-          <ol>
-            <li>Après le dépôt à la banque, cliquez sur <b>Nouveau versement</b>.</li>
-            <li>Recopiez la <b>date du dépôt</b>, le <b>numéro du bordereau</b> (référence imprimée par la banque) et le <b>montant</b>.</li>
-            <li>Indiquez les <b>jours de recettes</b> que ce versement couvre (ex. versement du lundi = recettes du vendredi au dimanche).</li>
-            <li>La page <b>Rentabilité</b> compare alors le versement aux espèces encaissées ces jours-là, moins les dépenses payées en espèces : un écart s'affiche s'il manque de l'argent.</li>
-          </ol>
-        </details>
-        <div class="rapports-grid">
-          <div class="rapport-card">
-            <h3><i class="fas fa-university"></i> Total versé</h3>
-            <div class="kpi-value-big" id="vs-total">—</div>
-            <div class="kpi-label-sm" id="vs-nb"></div>
-          </div>
-        </div>
-        <div class="table-wrapper" style="margin-top:16px">
+        <p class="sobre-resume" id="vs-resume"></p>
+        <div class="table-wrapper">
           <table class="data-table compact-table">
-            <thead><tr><th>Date du dépôt</th><th>N° bordereau</th><th>Banque</th><th>Montant</th><th>Recettes couvertes</th><th>Saisi par</th><th></th></tr></thead>
+            <thead><tr><th>Date du dépôt</th><th>N° bordereau</th><th>Banque</th><th class="n">Montant</th><th>Recettes du</th><th>Saisi par</th><th></th></tr></thead>
             <tbody id="vs-tbody"></tbody>
           </table>
         </div>
@@ -689,29 +671,9 @@
           <button class="btn btn-secondary" id="btn-load-depenses"><i class="fas fa-filter"></i> <span data-i18n="depenses.filtrer">Afficher</span></button>
           <button class="btn btn-primary" id="btn-new-depense"><i class="fas fa-plus"></i> <span data-i18n="depenses.nouvelle">Nouvelle dépense</span></button>
         </div>
-        <details class="aide-page">
-          <summary><i class="fas fa-question-circle"></i> Comment saisir une dépense ?</summary>
-          <ol>
-            <li>Cliquez sur <b>Nouvelle dépense</b> et choisissez <b>ce que c'est</b> (marché vivrier, emballages, hygiène, gaz…).</li>
-            <li>Pour le <b>marché</b>, les <b>emballages</b> et l'<b>hygiène</b>, notez le <b>détail</b> : produit, quantité, unité, prix. Le total se calcule seul. Reprenez toujours le même nom de produit (il est proposé pendant la saisie) pour pouvoir comparer les prix.</li>
-            <li>Indiquez le <b>fournisseur</b> (vendeuse, boutique) et le <b>mode de paiement</b>.</li>
-            <li>Une dépense en espèces sort de la caisse : elle est déduite de ce qui doit être versé à la banque.</li>
-          </ol>
-        </details>
-        <p class="rapport-section-hint" id="dep-note-caissiere" style="display:none"><i class="fas fa-info-circle"></i> Vous voyez les dépenses d'hier et d'aujourd'hui. Pour corriger une dépense, demandez à l'administrateur.</p>
-        <div class="rapports-grid" id="dep-groupes"></div>
-        <div class="rapports-grid">
-          <div class="rapport-card">
-            <h3><i class="fas fa-wallet"></i> <span data-i18n="depenses.total">Total des dépenses</span></h3>
-            <div class="kpi-value-big" id="dep-total">—</div>
-            <div class="kpi-label-sm" id="dep-periode-label"></div>
-          </div>
-          <div class="rapport-card">
-            <h3><i class="fas fa-tags"></i> <span data-i18n="depenses.par_categorie">Par catégorie</span></h3>
-            <ul class="kpi-list" id="dep-par-categorie"></ul>
-          </div>
-        </div>
-        <div class="table-wrapper" style="margin-top:24px">
+        <p class="sobre-note" id="dep-note-caissiere" style="display:none">Dépenses d'hier et d'aujourd'hui. Pour corriger une dépense, demandez à l'administrateur.</p>
+        <p class="sobre-resume" id="dep-resume"></p>
+        <div class="table-wrapper">
           <table class="data-table">
             <thead><tr>
               <th data-i18n="common.date">Date</th><th data-i18n="depenses.th_libelle">Libellé</th><th data-i18n="depenses.th_categorie">Catégorie</th>
@@ -1069,21 +1031,39 @@
     </div>
     <div class="modal-body">
       <input type="hidden" id="dep-id">
-      <input type="hidden" id="dep-categorie">
-      <label class="dep-etape">1. C'est pour quoi ?</label>
-      <div class="dep-cats" id="dep-cats"></div>
-      <div class="dep-cat-exemple" id="dep-cat-exemple"></div>
-
-      <label class="dep-etape">2. Quand, chez qui, comment ?</label>
+      <input type="checkbox" id="dep-avec-detail" hidden>
       <div class="form-row">
         <div class="form-group">
           <label data-i18n="common.date">Date</label>
           <input type="date" id="dep-date">
         </div>
+        <div class="form-group" style="flex:2">
+          <label>Catégorie</label>
+          <select id="dep-categorie"></select>
+        </div>
+      </div>
+
+      <div id="dep-detail" style="display:none">
+        <label class="sobre-label">Produits achetés</label>
+        <div class="dep-lignes-wrap">
+          <table class="dep-lignes">
+            <thead><tr><th>Produit</th><th style="width:80px">Quantité</th><th style="width:100px">Unité</th><th style="width:105px">Prix unitaire</th><th style="width:100px" class="n">Montant</th><th style="width:30px"></th></tr></thead>
+            <tbody id="dep-lignes"></tbody>
+          </table>
+        </div>
+        <datalist id="dep-articles-liste"></datalist>
+        <datalist id="dep-unites-liste">
+          <option value="kg"><option value="g"><option value="litre"><option value="pièce"><option value="tas"><option value="seau"><option value="cuvette"><option value="sac"><option value="filet"><option value="botte"><option value="régime"><option value="boîte"><option value="paquet"><option value="sachet"><option value="carton"><option value="bidon"><option value="rouleau"><option value="douzaine"><option value="plaquette">
+        </datalist>
+        <button type="button" class="btn-lien" id="btn-dep-ligne">+ Ajouter une ligne</button>
+      </div>
+      <button type="button" class="btn-lien" id="btn-dep-detailler" style="display:none">+ Détailler les produits achetés</button>
+
+      <div class="form-row" style="margin-top:10px">
         <div class="form-group">
-          <label>Fournisseur / vendeuse <small style="color:var(--gray)">(facultatif)</small></label>
-          <input type="text" id="dep-fournisseur" maxlength="60" list="dep-fournisseurs-liste" placeholder="Ex. Mama Adjo, Marché d'Adjamé">
-          <datalist id="dep-fournisseurs-liste"></datalist>
+          <label><span data-i18n="depenses.th_montant">Montant</span> (<span id="dep-devise"></span>)</label>
+          <input type="number" id="dep-montant" min="1" step="1" inputmode="numeric">
+          <small id="dep-montant-auto" class="rt-gris" style="display:none">Total des produits</small>
         </div>
         <div class="form-group">
           <label data-i18n="modal.mode_paiement">Mode de paiement</label>
@@ -1095,43 +1075,22 @@
           </select>
         </div>
       </div>
-
-      <div class="dep-detail-entete">
-        <label class="dep-etape" style="margin:0">3. Qu'est-ce qui a été acheté ?</label>
-        <label class="dep-detail-toggle"><input type="checkbox" id="dep-avec-detail"> Noter le détail (produit, quantité, prix)</label>
-      </div>
-      <div id="dep-detail" style="display:none">
-        <div class="dep-lignes-wrap">
-          <table class="dep-lignes">
-            <thead><tr><th>Produit</th><th style="width:80px">Quantité</th><th style="width:105px">Unité</th><th style="width:110px">Prix unitaire</th><th style="width:105px" class="n">Montant</th><th style="width:34px"></th></tr></thead>
-            <tbody id="dep-lignes"></tbody>
-          </table>
-        </div>
-        <datalist id="dep-articles-liste"></datalist>
-        <datalist id="dep-unites-liste">
-          <option value="kg"><option value="g"><option value="litre"><option value="pièce"><option value="tas"><option value="seau"><option value="cuvette"><option value="sac"><option value="filet"><option value="botte"><option value="régime"><option value="boîte"><option value="paquet"><option value="sachet"><option value="carton"><option value="bidon"><option value="rouleau"><option value="douzaine"><option value="plaquette">
-        </datalist>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-dep-ligne"><i class="fas fa-plus"></i> Ajouter un produit</button>
-      </div>
-      <div class="form-row" style="margin-top:12px">
+      <div class="form-row">
         <div class="form-group">
-          <label><span data-i18n="depenses.th_montant">Montant</span> (<span id="dep-devise"></span>)</label>
-          <input type="number" id="dep-montant" min="1" step="1" inputmode="numeric">
-          <small id="dep-montant-auto" style="color:var(--gray);display:none">Calculé à partir du détail</small>
+          <label>Fournisseur <small class="rt-gris">(facultatif)</small></label>
+          <input type="text" id="dep-fournisseur" maxlength="60" list="dep-fournisseurs-liste">
+          <datalist id="dep-fournisseurs-liste"></datalist>
         </div>
-        <div class="form-group" style="flex:2">
-          <label data-i18n="depenses.th_libelle">Libellé</label>
-          <input type="text" id="dep-libelle" maxlength="120" placeholder="Ex. Marché du matin, bouteille de gaz… (rempli tout seul si vide)">
+        <div class="form-group">
+          <label>Description <small class="rt-gris">(facultatif)</small></label>
+          <input type="text" id="dep-libelle" maxlength="120">
         </div>
       </div>
-      <div class="form-group">
-        <label data-i18n="depenses.note">Note (facultatif)</label>
-        <textarea id="dep-note" rows="2" maxlength="500"></textarea>
-      </div>
+      <input type="hidden" id="dep-note">
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" data-modal="depense" data-i18n="modal.cancel">Annuler</button>
-      <button class="btn btn-primary" id="btn-save-depense"><i class="fas fa-save"></i> <span data-i18n="modal.save">Enregistrer</span></button>
+      <button class="btn btn-primary" id="btn-save-depense"><span data-i18n="modal.save">Enregistrer</span></button>
     </div>
   </div>
 </div>
@@ -1145,41 +1104,42 @@
     </div>
     <div class="modal-body">
       <input type="hidden" id="vs-id">
+      <label class="sobre-label" style="margin-top:0">Recettes déposées</label>
+      <div class="form-row">
+        <div class="form-group"><label>Du</label><input type="date" id="vs-periode-debut"></div>
+        <div class="form-group"><label>Au</label><input type="date" id="vs-periode-fin"></div>
+      </div>
+      <p class="vs-a-verser" id="vs-a-verser"></p>
+      <label class="sobre-label">Bordereau de la banque</label>
       <div class="form-row">
         <div class="form-group">
           <label>Date du dépôt</label>
           <input type="date" id="vs-date">
         </div>
         <div class="form-group">
+          <label>N° du bordereau</label>
+          <input type="text" id="vs-reference" maxlength="40">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
           <label>Montant versé (<span class="vs-devise"></span>)</label>
           <input type="number" id="vs-montant" min="1" step="1" inputmode="numeric">
         </div>
-      </div>
-      <div class="form-row">
         <div class="form-group">
-          <label>N° du bordereau (référence)</label>
-          <input type="text" id="vs-reference" maxlength="40" placeholder="Numéro imprimé par la banque">
-        </div>
-        <div class="form-group">
-          <label>Banque / compte <small style="color:var(--gray)">(facultatif)</small></label>
-          <input type="text" id="vs-banque" maxlength="60" list="vs-banques-liste" placeholder="Ex. SGBCI, compte courant">
+          <label>Banque <small class="rt-gris">(facultatif)</small></label>
+          <input type="text" id="vs-banque" maxlength="60" list="vs-banques-liste">
           <datalist id="vs-banques-liste"></datalist>
         </div>
       </div>
-      <label class="dep-etape">Recettes couvertes par ce versement</label>
-      <div class="form-row">
-        <div class="form-group"><label>Du</label><input type="date" id="vs-periode-debut"></div>
-        <div class="form-group"><label>Au</label><input type="date" id="vs-periode-fin"></div>
-      </div>
-      <small style="color:var(--gray)">Les jours dont l'argent est déposé. Proposé automatiquement : la suite du dernier versement.</small>
-      <div class="form-group" style="margin-top:10px">
-        <label>Note (facultatif)</label>
-        <textarea id="vs-note" rows="2" maxlength="300"></textarea>
+      <div class="form-group">
+        <label>Remarque <small class="rt-gris">(facultatif)</small></label>
+        <input type="text" id="vs-note" maxlength="300">
       </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" data-modal="versement">Annuler</button>
-      <button class="btn btn-primary" id="btn-vs-enregistrer"><i class="fas fa-save"></i> Enregistrer</button>
+      <button class="btn btn-primary" id="btn-vs-enregistrer">Enregistrer</button>
     </div>
   </div>
 </div>
@@ -1192,21 +1152,21 @@
       <button class="modal-close" data-modal="prix-achat">&times;</button>
     </div>
     <div class="modal-body">
-      <p style="font-size:.85rem;color:var(--gray);margin-top:0">Le prix payé pour UNE bouteille. Il sert à calculer la marge de chaque boisson et la valeur du stock au coût. Un prix saisi à une entrée du stock boissons met aussi ce tableau à jour.</p>
+      <p class="sobre-note" style="margin-top:0">Prix payé pour une bouteille.</p>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
         <input type="search" id="pa-recherche" placeholder="Rechercher une boisson" style="max-width:220px">
         <label style="font-size:.85rem"><input type="checkbox" id="pa-manquants"> Seulement celles sans prix d'achat</label>
       </div>
       <div class="table-wrapper" style="max-height:55vh;overflow:auto">
         <table class="data-table compact-table">
-          <thead><tr><th>Boisson</th><th>Type</th><th class="n">Prix de vente</th><th style="width:130px">Prix d'achat</th><th class="n">Marge / bouteille</th></tr></thead>
+          <thead><tr><th>Boisson</th><th>Type</th><th class="n">Prix de vente</th><th style="width:130px">Prix d'achat</th><th class="n">Marge</th></tr></thead>
           <tbody id="pa-tbody"></tbody>
         </table>
       </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" data-modal="prix-achat">Annuler</button>
-      <button class="btn btn-primary" id="btn-pa-enregistrer"><i class="fas fa-save"></i> Enregistrer les prix</button>
+      <button class="btn btn-primary" id="btn-pa-enregistrer">Enregistrer</button>
     </div>
   </div>
 </div>

@@ -14,8 +14,10 @@
 //     salaires.
 //   - Achats détaillés : les lignes des dépenses (article, quantité, unité, prix) regroupées par
 //     article et unité, pour voir ce qui coûte le plus et les écarts de prix (à négocier).
-//   - Versements : rapprochés des recettes en espèces des jours qu'ils couvrent, moins les
-//     dépenses payées en espèces ces jours-là (l'argent sorti de la caisse pour le marché).
+//   - Versements : toute la recette en espèces des jours couverts doit être versée. Les
+//     dépenses ne sortent PAS de la caisse : elles sont payées avec des retraits en banque ou
+//     de l'argent apporté par le patron (fonctionnement confirmé le 2026-12-05). Attendu d'un
+//     versement = espèces encaissées des jours qu'il couvre.
 // Logique pure, testée dans test/rentabilite.test.js.
 
 const { estEncaissee, estVente } = require('./bilan');
@@ -295,8 +297,6 @@ function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, vers
   const especesEntre = (a, b) => encaissees.filter(f => dansPeriode(f.date, a, b) && (f.modePaiement || 'especes') === 'especes')
     .reduce((s, f) => s + (f.total || 0), 0);
   const recettesEntre = (a, b) => encaissees.filter(f => dansPeriode(f.date, a, b)).reduce((s, f) => s + (f.total || 0), 0);
-  const depEspecesEntre = (a, b) => depensesActives.filter(d => dansPeriode(d.date, a, b) && d.modePaiement === 'especes')
-    .reduce((s, d) => s + (d.montant || 0), 0);
   const listeVersements = versementsPeriode.map(v => {
     const j = jour(v.date);
     j.verse += v.montant || 0;
@@ -307,24 +307,24 @@ function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, vers
       createdByNom: v.createdByNom || v.createdBy || '',
     };
     if (!v.periodeDebut) return base;
-    const especes = especesEntre(v.periodeDebut, v.periodeFin);
-    const depEspeces = depEspecesEntre(v.periodeDebut, v.periodeFin);
-    const attendu = especes - depEspeces;
-    return { ...base, recettesCouvertes: recettesEntre(v.periodeDebut, v.periodeFin), especesCouvertes: especes, depensesEspecesCouvertes: depEspeces, attendu, ecart: (v.montant || 0) - attendu };
+    const attendu = especesEntre(v.periodeDebut, v.periodeFin);
+    return { ...base, recettesCouvertes: recettesEntre(v.periodeDebut, v.periodeFin), attendu, ecart: (v.montant || 0) - attendu };
   });
   const totalVerse = listeVersements.reduce((s, v) => s + v.montant, 0);
-  const caisse = {
-    especesEncaissees: especesEntre(debut, fin),
-    depensesEspeces: depEspecesEntre(debut, fin),
-    verse: totalVerse,
-  };
-  caisse.resteTheorique = caisse.especesEncaissees - caisse.depensesEspeces - caisse.verse;
-  // Jours de recettes déjà couverts par un versement (quelle que soit sa date de dépôt).
+  // Espèces des jours de la période qu'aucun versement ne couvre encore : ce qui reste à verser.
   const couverts = new Set();
   for (const v of versementsActifs) {
     if (!v.periodeDebut) continue;
     for (const d of joursEntre(v.periodeDebut, v.periodeFin || v.periodeDebut)) couverts.add(d);
   }
+  const especesPeriode = especesEntre(debut, fin);
+  const caisse = {
+    especesEncaissees: especesPeriode,
+    autresPaiements: recettesEntre(debut, fin) - especesPeriode,
+    verse: totalVerse,
+    resteAVerser: encaissees.filter(f => dansPeriode(f.date, debut, fin) && (f.modePaiement || 'especes') === 'especes' && !couverts.has(f.date))
+      .reduce((s, f) => s + (f.total || 0), 0),
+  };
   const joursListe = [...parJour.values()].sort((a, b) => a.date.localeCompare(b.date))
     .map(j => ({ ...j, couvertParVersement: couverts.has(j.date) }));
 
@@ -357,20 +357,20 @@ function pistesEconomie(r) {
     const p = r.nourriture.coutPct;
     if (p > repereHaut) {
       add('alerte', `Le marché vivrier coûte ${fp(p)} % des recettes nourriture`,
-        `Repère courant : ${repereBas} à ${repereHaut} %. Revenir à ${repereHaut} % ferait ${fmt(r.nourriture.coutMarche - (r.nourriture.ca * repereHaut) / 100)} d'économie sur la période. Vérifiez les quantités achetées, les pertes, les portions servies et les prix des plats.`,
+        `Repère : ${repereBas} à ${repereHaut} %. À vérifier : quantités achetées, pertes, portions, prix des plats.`,
         Math.round(r.nourriture.coutMarche - (r.nourriture.ca * repereHaut) / 100));
     } else if (p > repereBas) {
-      add('attention', `Le marché vivrier coûte ${fp(p)} % des recettes nourriture`, `Dans la fourchette courante (${repereBas} à ${repereHaut} %), mais à surveiller.`);
+      add('attention', `Le marché vivrier coûte ${fp(p)} % des recettes nourriture`, `Repère : ${repereBas} à ${repereHaut} %.`);
     }
   } else if (r.nourriture.ca > 0 && r.nourriture.joursAvecVente > 0) {
-    add('info', 'Aucun achat du marché saisi sur la période', 'Sans les dépenses du marché vivrier, la rentabilité de la nourriture paraît meilleure qu\'elle n\'est. Saisissez-les dans Dépenses → Marché / vivres.');
+    add('info', 'Aucun achat du marché saisi sur la période', 'À saisir dans Dépenses, catégorie Marché / vivres.');
   }
 
   const aNegocier = r.achats.articles.filter(a => a.nbAchats >= 2 && a.ecartPct >= REPERES.ecartPrixPct && a.economiePossible > 0)
     .sort((a, b) => b.economiePossible - a.economiePossible);
   for (const a of aNegocier.slice(0, 5)) {
     add('attention', `${a.article} : payé de ${fmt(a.prixMin)} à ${fmt(a.prixMax)} le ${a.unite} (+${a.ecartPct} %)`,
-      `Toujours au meilleur prix, l'économie aurait été de ${fmt(a.economiePossible)} sur la période.${a.meilleurFournisseur ? ` Meilleur prix obtenu chez ${a.meilleurFournisseur}.` : ''} Négociez un prix fixe avec un fournisseur ou achetez en plus grande quantité.`,
+      `Au meilleur prix : ${fmt(a.economiePossible)} d'économie sur la période.${a.meilleurFournisseur ? ` Moins cher chez ${a.meilleurFournisseur}.` : ''}`,
       a.economiePossible);
   }
 
@@ -379,41 +379,41 @@ function pistesEconomie(r) {
     const top = r.achats.articles.slice(0, 3);
     const partTop = pct(top.reduce((s, a) => s + a.montant, 0), detaille);
     if (partTop >= 40) {
-      add('info', `${top.map(a => a.article).join(', ')} : ${fp(partTop)} % des achats détaillés`, 'Ce sont les produits sur lesquels un meilleur fournisseur rapporterait le plus.');
+      add('info', `${top.map(a => a.article).join(', ')} : ${fp(partTop)} % des achats détaillés`, 'Les produits où un meilleur prix rapporterait le plus.');
     }
   }
   const marcheNonDetaille = r.achats.nonDetaille['marche-vivres'] || 0;
   if (marcheNonDetaille > 0 && r.nourriture.coutMarche > 0 && marcheNonDetaille / r.nourriture.coutMarche >= 0.3) {
     add('info', `${fp(pct(marcheNonDetaille, r.nourriture.coutMarche))} % du marché vivrier saisi sans le détail des produits`,
-      'Pour savoir quels produits coûtent le plus, saisissez le détail (produit, quantité, prix) dans la dépense.');
+      'Saisir le détail des produits pour comparer les prix.');
   }
 
   for (const b of r.boissons.aPerte) {
-    add('alerte', `${b.nom} vendue à perte ou sans marge`, `Achetée ${fmt(b.prixAchat)}, vendue ${fmt(b.prixVente)}. Corrigez le prix de vente (Menu) ou le prix d'achat s'il est faux.`);
+    add('alerte', `${b.nom} vendue à perte ou sans marge`, `Achat ${fmt(b.prixAchat)}, vente ${fmt(b.prixVente)}.`);
   }
   for (const t of r.boissons.types) {
     if (t.ca > 0 && t.caSansCout === 0 && t.margePct !== null && t.margePct < REPERES.margeBoissonPct) {
-      add('attention', `${LIB_TYPE[t.type] || t.type} : marge de ${fp(t.margePct)} % seulement`, `Repère : au moins ${REPERES.margeBoissonPct} %. Revoir le prix de vente ou chercher un fournisseur moins cher.`);
+      add('attention', `${LIB_TYPE[t.type] || t.type} : marge de ${fp(t.margePct)} % seulement`, `Repère : au moins ${REPERES.margeBoissonPct} %.`);
     }
   }
   if (r.boissons.caSansCout > 0) {
     add('info', `${r.boissons.sansPrixAchat.length} boisson(s) vendue(s) sans prix d'achat connu`,
-      `${fmt(r.boissons.caSansCout)} de ventes dont on ne connaît pas le coût : leur marge n'est pas comptée. Renseignez les prix d'achat (bouton « Prix d'achat des boissons »).`);
+      `${fmt(r.boissons.caSansCout)} de ventes non comptées dans la marge.`);
   }
 
   if (r.compte.recettes > 0 && r.compte.fraisGenerauxPct > REPERES.fraisGenerauxPct) {
     const top = r.depenses.parCategorie.filter(c => c.groupe === 'frais-generaux').slice(0, 2);
     add('attention', `Frais généraux : ${fp(r.compte.fraisGenerauxPct)} % des recettes`,
-      `Les plus gros postes : ${top.map(c => `${LIB_CAT[c.categorie] || c.categorie} (${fmt(c.montant)})`).join(', ')}.`);
+      `Principaux postes : ${top.map(c => `${LIB_CAT[c.categorie] || c.categorie} (${fmt(c.montant)})`).join(', ')}.`);
   }
 
   for (const v of r.versements.liste.filter(x => x.ecart !== undefined && x.ecart < 0)) {
     add('alerte', `Versement ${v.reference} : ${fmt(-v.ecart)} de moins que prévu`,
-      `Espèces encaissées des jours couverts ${fmt(v.especesCouvertes)} − dépenses payées en espèces ${fmt(v.depensesEspecesCouvertes)} = ${fmt(v.attendu)} attendus, ${fmt(v.montant)} versés.`,
+      `Espèces encaissées les jours couverts : ${fmt(v.attendu)}. Versé : ${fmt(v.montant)}.`,
       -v.ecart);
   }
-  if (r.caisse.resteTheorique > 0 && r.caisse.especesEncaissees > 0 && r.nbJours > 1) {
-    add('info', `${fmt(r.caisse.resteTheorique)} d'espèces pas encore versées`, 'Espèces encaissées − dépenses payées en espèces − versements de la période. Si ce montant n\'est plus en caisse, il manque.');
+  if (r.caisse.resteAVerser > 0 && r.nbJours > 1) {
+    add('info', `${fmt(r.caisse.resteAVerser)} d'espèces pas encore versées`, 'Recettes en espèces de jours qu\'aucun versement ne couvre encore.');
   }
 
   const ordre = { alerte: 0, attention: 1, info: 2 };

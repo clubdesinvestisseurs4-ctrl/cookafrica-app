@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { computeRentabilite, prixAchatBoissons, analyserAchats } = require('../utils/rentabilite');
-const { validerVersement } = require('../utils/versements');
+const { validerVersement, especesAVerser } = require('../utils/versements');
 const { validateDepense } = require('../utils/depenses');
 
 const MENU = [
@@ -85,16 +85,25 @@ test('achats détaillés : regroupés par article malgré casse et espaces, éca
   assert.ok(r.pistes.some(p => p.titre.startsWith('Tomate')));
 });
 
-test('versement rapproché des espèces des jours couverts, moins les dépenses payées en espèces', () => {
+test('versement rapproché de TOUTES les espèces des jours couverts (les dépenses ne sortent pas de la caisse)', () => {
   const r = calcul();
   const v = r.versements.liste[0];
-  assert.deepStrictEqual([v.especesCouvertes, v.depensesEspecesCouvertes, v.attendu, v.ecart], [10000, 1000, 9000, -500]);
+  // Le marché du 30/11 payé en espèces (1 000) n'est pas déduit : il est financé par un retrait ou le patron.
+  assert.deepStrictEqual([v.attendu, v.ecart], [10000, -1500]);
+  assert.strictEqual(v.depensesEspecesCouvertes, undefined);
   assert.ok(r.pistes.some(p => p.niveau === 'alerte' && p.titre.includes('BRD-001')));
   const j1 = r.parJour.find(j => j.date === '2026-12-01');
   assert.strictEqual(j1.verse, 8500);
   assert.strictEqual(j1.parType.eau, 2000);
   assert.strictEqual(r.caisse.especesEncaissees, 9500);
-  assert.strictEqual(r.caisse.resteTheorique, 9500 - 8500 - 8500);
+  assert.strictEqual(r.caisse.autresPaiements, 3000);
+  // Espèces du 01/12 : aucun versement ne couvre encore ce jour.
+  assert.strictEqual(r.caisse.resteAVerser, 9500);
+});
+
+test('à verser pour des jours choisis : toutes les espèces payées, rien de déduit', () => {
+  assert.deepStrictEqual(especesAVerser(FACTURES, '2026-11-30', '2026-12-02'), { especes: 19500, autres: 3000 });
+  assert.deepStrictEqual(especesAVerser(FACTURES, '2026-12-02', '2026-12-02'), { especes: 0, autres: 3000 });
 });
 
 test('chaque jour de la période figure, même sans vente', () => {

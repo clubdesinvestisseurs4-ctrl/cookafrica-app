@@ -1,5 +1,6 @@
 // Versements en banque — voir utils/versements.js.
 //   GET    /api/versements?debut=&fin=   → liste (admin : toute période ; caissière : hier et aujourd'hui)
+//   GET    /api/versements/a-verser?debut=&fin= → espèces encaissées de ces jours (à verser), 62 jours max
 //   POST   /api/versements               → { date, reference, montant, banque, periodeDebut, periodeFin, note }
 //   PUT    /api/versements/:id           → modification (admin), anciennes valeurs dans l'historique
 //   DELETE /api/versements/:id           → suppression douce (admin)
@@ -7,7 +8,8 @@ const express = require('express');
 const { db } = require('../firebase-admin');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const cache = require('../utils/cache');
-const { validerVersement, entreeHistorique } = require('../utils/versements');
+const { validerVersement, especesAVerser, entreeHistorique } = require('../utils/versements');
+const { listeParPeriode } = require('../utils/listes');
 
 const router = express.Router();
 router.use(authenticateToken, requireRole('admin', 'caissiere'));
@@ -37,6 +39,21 @@ router.get('/', async (req, res) => {
     const versements = liste.filter(v => !v.supprime)
       .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt).localeCompare(String(a.createdAt)));
     res.json({ versements, total: versements.reduce((s, v) => s + (v.montant || 0), 0) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Affiché dans le formulaire : combien doit être versé pour les jours choisis.
+router.get('/a-verser', async (req, res) => {
+  try {
+    const { debut, fin } = req.query;
+    if (!DATE_RE.test(debut || '') || !DATE_RE.test(fin || '') || debut > fin) {
+      return res.status(400).json({ error: 'Période requise : debut et fin au format AAAA-MM-JJ' });
+    }
+    if ((new Date(fin) - new Date(debut)) / 86_400_000 > 62) return res.status(400).json({ error: 'Période trop longue (62 jours max)' });
+    const factures = await listeParPeriode('factures', debut, fin);
+    res.json(especesAVerser(factures, debut, fin));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
