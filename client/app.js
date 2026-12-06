@@ -3951,7 +3951,7 @@ async function ouvrirMouvementStock(sens, m = null) {
   }[sens];
   document.getElementById('sb-filtre').value = '';
   document.getElementById('sb-aide').textContent = {
-    entree: 'Indiquez le nombre de bouteilles reçues (le prix d\'achat est facultatif). Laissez vide les boissons non concernées.',
+    entree: 'Indiquez le nombre de bouteilles reçues (le prix d\'achat est facultatif). Laissez vide les boissons non concernées. Pour ajouter seulement un prix d\'achat, utilisez le bouton « Prix d\'achat ».',
     sortie: 'En fin de journée, indiquez le nombre de bouteilles vendues dans la journée (ou cassées, offertes… selon le motif). Elles sont retirées du stock. Rien n\'est repris de la caisse.',
     comptage: 'Comptez les bouteilles réellement présentes ce soir et indiquez-les (0 s\'il n\'en reste plus). Laissez vide les boissons non comptées. Le stock est remis au compté ; un écart avec le stock attendu est affiché.',
   }[sens];
@@ -4176,6 +4176,8 @@ document.getElementById('btn-sb-entree')?.addEventListener('click', () => ouvrir
 document.getElementById('btn-sb-sortie')?.addEventListener('click', () => ouvrirMouvementStock('sortie'));
 document.getElementById('btn-sb-comptage')?.addEventListener('click', () => ouvrirMouvementStock('comptage'));
 document.getElementById('btn-sb-enregistrer')?.addEventListener('click', enregistrerMouvementStock);
+// Prix d'achat seuls (tableau partagé avec Rentabilité) : ne crée aucune entrée de stock.
+document.getElementById('btn-sb-prix')?.addEventListener('click', () => ouvrirPrixAchat(false));
 document.getElementById('sb-toutes')?.addEventListener('change', renderStockBoissons);
 document.getElementById('sb-recherche')?.addEventListener('input', renderStockBoissons);
 document.getElementById('sb-lignes')?.addEventListener('input', majRecapStock);
@@ -5279,6 +5281,7 @@ async function enregistrerPrixAchat() {
   toast(res.message || 'Prix enregistrés', 'success');
   closeModal('prix-achat');
   if (state.currentPage === 'rentabilite' && state.rentabilite) loadRentabilite();
+  if (state.currentPage === 'stock-boissons') loadStockBoissons();
 }
 
 document.getElementById('rt-periode')?.addEventListener('change', () => { syncPeriodeRentabilite(); if (document.getElementById('rt-periode').value !== 'perso') loadRentabilite(); });

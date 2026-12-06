@@ -41,7 +41,7 @@
 // v3.10.0 : le tri par montant (v3.9.0) ne correspondait pas à ce qui était attendu —
 // tri désormais par numéro de facture croissant (FACT-0001, 0002…).
 // v3.11.0 : tri inversé — numéro de facture décroissant (les plus récentes d'abord).
-const SW_VERSION = 'cookafrica-v3.27.1'; // v3.27.1 : formulaire de dépense d'origine rétabli ; v3.27.0 : écrans Rentabilité / Dépenses / Versements simplifiés, versement = toutes les espèces des jours couverts
+const SW_VERSION = 'cookafrica-v3.27.2'; // v3.27.2 : bouton « Prix d'achat » sur la page Stock boissons (sans créer d'entrée de stock) ; v3.27.1 : formulaire de dépense d'origine rétabli ; v3.27.0 : écrans Rentabilité / Dépenses / Versements simplifiés, versement = toutes les espèces des jours couverts
 const SHELL_CACHE = `cookafrica-shell-${SW_VERSION}`;
 
 // App shell : ce qui ne change pas à chaque commande, précaché pour un premier
