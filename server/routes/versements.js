@@ -12,7 +12,9 @@ const { validerVersement, especesAVerser, entreeHistorique } = require('../utils
 const { listeParPeriode } = require('../utils/listes');
 
 const router = express.Router();
-router.use(authenticateToken, requireRole('admin', 'caissiere'));
+// 2026-12-06 : réservé à l'admin (la caissière ne voit plus les versements). Les règles caissière
+// ci-dessous restent en place : remettre 'caissiere' ici suffit pour lui rouvrir la saisie.
+router.use(authenticateToken, requireRole('admin'));
 const adminSeul = requireRole('admin');
 
 const COLL = 'versements';

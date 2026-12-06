@@ -11,7 +11,9 @@ const { validateDepense, entreeHistorique } = require('../utils/depenses');
 const { cleArticle } = require('../utils/rentabilite');
 
 const router = express.Router();
-router.use(authenticateToken, requireRole('admin', 'caissiere'));
+// 2026-12-06 : réservé à l'admin (la caissière ne voit plus les dépenses). Les règles caissière
+// ci-dessous restent en place : remettre 'caissiere' ici suffit pour lui rouvrir la saisie.
+router.use(authenticateToken, requireRole('admin'));
 const adminSeul = requireRole('admin');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
