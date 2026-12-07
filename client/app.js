@@ -142,8 +142,8 @@ const ROLE_LABELS = {
 
 // ─── Visibilité des pages par rôle ────────────────────
 const PAGE_ROLES = {
-  // Caissière (2026-12-06) : seulement Commandes, Facturation et Commandes en ligne.
-  dashboard:      ['admin', 'serveur', 'cuisiniere', 'barman', 'caissier-en-ligne'],
+  // Caissière (2026-12-07) : Tableau de bord, Commandes, Facturation et Commandes en ligne.
+  dashboard:      ['admin', 'caissiere', 'serveur', 'cuisiniere', 'barman', 'caissier-en-ligne'],
   commandes:      ['admin', 'serveur', 'caissiere'],
   'commandes-en-ligne': ['admin', 'caissiere', 'caissier-en-ligne'],
   facturation:    ['admin', 'caissiere'],
