@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { computeRentabilite, prixAchatBoissons, analyserAchats } = require('../utils/rentabilite');
+const { computeRentabilite, prixAchatBoissons, analyserAchats, coutParElement } = require('../utils/rentabilite');
 const { validerVersement, especesAVerser } = require('../utils/versements');
 const { validateDepense } = require('../utils/depenses');
 
@@ -158,4 +158,22 @@ test('achats « produit + montant » : totalisés, sans comparaison de prix', ()
   const tomate = a.articles.find(x => x.article.toLowerCase() === 'tomate');
   assert.deepStrictEqual([tomate.montant, tomate.nbAchats, tomate.avecPrix, tomate.economiePossible], [7000, 2, false, 0]);
   assert.strictEqual(a.totalDetaille, 9000);
+});
+
+test('coût par élément : dépenses et fournitures rapprochées par le nom', () => {
+  const achats = analyserAchats([
+    { categorie: 'hygiene-entretien', date: '2026-12-01', montant: 9000, lignes: [{ article: 'OMO', montant: 6000 }, { article: 'Tomates', montant: 3000 }] },
+  ]).articles;
+  const etat = { lignes: [
+    { nom: 'Omo', unite: 'sachet', entrees: 12, sorties: 4, ecart: 1, stockFin: 7 },
+    { nom: 'Savon liquide', unite: 'bidon', entrees: 2, sorties: 0, ecart: 0, stockFin: 2 },
+    { nom: 'Mouchoirs', unite: 'paquet', entrees: 0, sorties: 0, ecart: 0, stockFin: 0 },
+  ] };
+  const r = coutParElement(achats, etat);
+  const omo = r.lignes.find(l => l.element === 'Omo');
+  assert.deepStrictEqual([omo.paye, omo.recu, omo.utilise, omo.coutUnitaire, omo.coutUtilise], [6000, 12, 5, 500, 2500]);
+  assert.strictEqual(r.lignes.find(l => l.element === 'Tomates').paye, 3000);
+  assert.strictEqual(r.lignes.find(l => l.element === 'Savon liquide').coutUnitaire, null);
+  assert.strictEqual(r.lignes.some(l => l.element === 'Mouchoirs'), false);
+  assert.deepStrictEqual([r.totalPaye, r.fournituresSansPrix], [9000, 1]);
 });

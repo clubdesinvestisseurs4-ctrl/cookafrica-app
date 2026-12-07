@@ -9,6 +9,7 @@ const cache = require('../utils/cache');
 const { listeParPeriode, menuEnCache } = require('../utils/listes');
 const { computeRentabilite } = require('../utils/rentabilite');
 const { calculerEtat } = require('../utils/stockBoissons');
+const { calculerEtat: etatFournitures } = require('../utils/fournitures');
 const { validerPrixAchat } = require('./menu');
 
 const router = express.Router();
@@ -33,6 +34,16 @@ const mouvementsBoissons = () => cache.remember('stock-boissons:mouvements', 5 *
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
 
+// Mêmes clés que routes/fournitures.js : partagées, invalidées par ses écritures.
+const fournituresArticles = () => cache.remember('fournitures:articles', 10 * 60_000, async () => {
+  const snap = await db.collection('fournitures_articles').get();
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+});
+const fournituresMouvements = () => cache.remember('fournitures:mouvements', 5 * 60_000, async () => {
+  const snap = await db.collection('fournitures_mouvements').get();
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+});
+
 router.get('/', async (req, res) => {
   try {
     const { debut, fin } = req.query;
@@ -50,11 +61,13 @@ router.get('/', async (req, res) => {
     const plusTot = versements.map(v => v.periodeDebut).filter(Boolean).sort()[0];
     const debutLecture = plusTot && plusTot < debut ? (plusTot < decaler(debut, -RECUL_VERSEMENTS) ? decaler(debut, -RECUL_VERSEMENTS) : plusTot) : debut;
 
-    const [factures, depensesSnap, menu, mouvements] = await Promise.all([
+    const [factures, depensesSnap, menu, mouvements, foArticles, foMouvements] = await Promise.all([
       listeParPeriode('factures', debutLecture, fin),
       db.collection('depenses').where('date', '>=', debutLecture).where('date', '<=', fin).get(),
       menuEnCache(),
       mouvementsBoissons(),
+      fournituresArticles(),
+      fournituresMouvements(),
     ]);
     const boissons = menu.filter(m => m.categorie === 'Boissons');
     const result = computeRentabilite({
@@ -64,6 +77,7 @@ router.get('/', async (req, res) => {
       mouvementsBoissons: mouvements,
       versements,
       etatStock: calculerEtat({ boissons, mouvements, debut, fin }),
+      etatFournitures: etatFournitures({ articles: foArticles, mouvements: foMouvements, debut, fin }),
       debut, fin,
     });
     cache.set(cacheKey, result, 60_000);

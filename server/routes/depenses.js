@@ -52,6 +52,13 @@ router.get('/articles', async (_req, res) => {
             parNom.set(cle, { article: l.article, unite: l.unite ?? prev?.unite ?? null, dernierPrix: l.prixUnitaire ?? prev?.dernierPrix ?? null, categorie: d.categorie, nb: (prev?.nb || 0) + 1 });
           }
         });
+      // Articles des fournitures proposés aussi : même nom des deux côtés, le rapport « Coût par
+      // élément » (Rentabilité) les rapproche automatiquement.
+      const foSnap = await db.collection('fournitures_articles').get();
+      foSnap.docs.map(d => d.data()).filter(a => a.actif !== false && a.nom).forEach(a => {
+        const cle = cleArticle(a.nom);
+        if (!parNom.has(cle)) parNom.set(cle, { article: a.nom, unite: a.unite || null, dernierPrix: null, categorie: null, nb: 0 });
+      });
       return {
         articles: [...parNom.values()].sort((a, b) => b.nb - a.nb || a.article.localeCompare(b.article, 'fr')),
         fournisseurs: [...fournisseurs.values()].sort((a, b) => a.localeCompare(b, 'fr')),

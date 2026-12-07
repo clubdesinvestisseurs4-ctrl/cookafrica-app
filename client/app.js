@@ -4935,6 +4935,27 @@ const rtBloc = (titre, contenu, note = '') =>
 const rtVide = (txt) => `<p class="rt-vide">${escapeHtml(txt)}</p>`;
 const rtPeriodeTxt = (r) => (r.debut === r.fin ? fmtDateOnly(r.debut) : `${fmtDateOnly(r.debut)} au ${fmtDateOnly(r.fin)}`);
 
+// Coût par élément : chaque produit noté dans les dépenses et chaque article des fournitures,
+// rapprochés par leur nom (server/utils/rentabilite.js#coutParElement).
+function rtBlocElements(r) {
+  const e = escapeHtml;
+  const el = r.elements || { lignes: [] };
+  if (!el.lignes.length) return rtBloc('Coût par élément', rtVide('Aucun produit noté dans les dépenses ni dans les fournitures sur la période.'));
+  const avecFo = el.lignes.some(l => l.fourniture);
+  const qte = (v, u) => (v === null || v === undefined ? '' : `${String(v).replace('.', ',')} ${e(u || '')}`);
+  return rtBloc('Coût par élément', `
+      <input type="search" id="rt-achats-filtre" placeholder="Rechercher un élément" class="rt-recherche">
+      <div class="table-wrapper"><table class="data-table compact-table" id="rt-achats">
+      <thead><tr><th>Élément</th><th class="n">Achats</th><th class="n">Payé</th>${avecFo ? '<th class="n">Reçu</th><th class="n">Utilisé</th><th class="n">Coût par unité</th><th class="n">Coût de l\'utilisé</th>' : ''}</tr></thead>
+      <tbody>${el.lignes.map(l => `<tr data-nom="${e(l.element.toLowerCase())}"><td>${e(l.element)}</td>
+        <td class="n">${l.nbAchats || ''}</td><td class="n">${l.paye ? rtN(l.paye) : (l.fourniture && l.recu ? '<span class="rt-manque">non noté</span>' : '')}</td>
+        ${avecFo ? `<td class="n">${l.recu ? qte(l.recu, l.unite) : ''}</td><td class="n">${l.utilise ? qte(l.utilise, l.unite) : ''}</td>
+        <td class="n">${l.coutUnitaire !== null ? `${rtN(l.coutUnitaire)} / ${e(l.unite)}` : ''}</td><td class="n">${l.coutUtilise !== null ? rtN(l.coutUtilise) : ''}</td>` : ''}</tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td class="n">${rtN(el.totalPaye)}</td>${avecFo ? '<td></td><td></td><td></td><td></td>' : ''}</tr></tfoot>
+      </table></div>`,
+    'Payé : produits notés dans les dépenses. Reçu et utilisé : page Fournitures. Même nom des deux côtés pour les relier.');
+}
+
 const RT_ONGLETS = {
   // Résumé : les 4 chiffres, le compte, nourriture / boissons et les points à vérifier.
   resume(r) {
@@ -5016,16 +5037,16 @@ const RT_ONGLETS = {
     const avecPrix = ach.articles.some(a => a.avecPrix);
     const q = (a) => (a.avecPrix ? `${String(a.quantite).replace('.', ',')} ${e(a.unite)}` : '');
     const px = (a, v) => (a.avecPrix ? rtN(v) : '');
-    html += rtBloc('Achats par produit', ach.articles.length ? `
-      <input type="search" id="rt-achats-filtre" placeholder="Rechercher un produit" class="rt-recherche">
-      <div class="table-wrapper"><table class="data-table compact-table" id="rt-achats">
+    html += rtBlocElements(r);
+    if (avecPrix) html += rtBloc('Comparaison des prix', ach.articles.length ? `
+      <div class="table-wrapper"><table class="data-table compact-table">
       <thead><tr><th>Produit</th><th class="n">Achats</th>${avecPrix ? '<th class="n">Quantité</th>' : ''}<th class="n">Total payé</th>${avecPrix ? '<th class="n">Prix le plus bas</th><th class="n">Prix le plus haut</th><th class="n">Dernier prix</th>' : ''}<th>Fournisseurs</th></tr></thead>
       <tbody>${ach.articles.map(a => `<tr data-nom="${e(a.article.toLowerCase())}"><td>${e(a.article)}</td>
         <td class="n">${a.nbAchats}</td>${avecPrix ? `<td class="n">${q(a)}</td>` : ''}<td class="n">${rtN(a.montant)}</td>
         ${avecPrix ? `<td class="n">${px(a, a.prixMin)}</td><td class="n">${a.avecPrix && a.prixMax !== a.prixMin ? rtN(a.prixMax) : ''}</td><td class="n">${px(a, a.dernierPrix)}</td>` : ''}
         <td class="rt-gris">${e(a.fournisseurs.join(', '))}${a.meilleurFournisseur && a.fournisseurs.length > 1 ? ` (moins cher : ${e(a.meilleurFournisseur)})` : ''}</td></tr>`).join('')}</tbody>
       </table></div>` : rtVide('Aucun achat détaillé sur la période.'),
-      'Les dépenses saisies sans détail des produits n\'apparaissent pas ici.');
+      'Achats saisis avec quantité et prix unitaire.');
     return html;
   },
 
@@ -5112,6 +5133,10 @@ function exportRentabiliteCSV() {
   section('Dépenses par poste');
   rows.push(['Poste', 'Famille', 'Nombre', 'Montant', '% des dépenses', '% des recettes']);
   r.depenses.parCategorie.forEach(x => rows.push([labelCategorieDepense(x.categorie), GROUPE_LIBELLE[x.groupe] || x.groupe, x.nb, x.montant, x.pctDepenses ?? '', x.pctRecettes ?? '']));
+  section('Coût par élément');
+  rows.push(['Élément', 'Achats', 'Payé', 'Unité', 'Reçu', 'Utilisé', 'Coût par unité', "Coût de l'utilisé"]);
+  (r.elements?.lignes || []).forEach(l => rows.push([l.element, l.nbAchats, l.paye, l.unite || '', l.recu ?? '', l.utilise ?? '', l.coutUnitaire ?? '', l.coutUtilise ?? '']));
+  rows.push(['Total', '', r.elements?.totalPaye || 0]);
   section('Achats détaillés');
   rows.push(['Produit', 'Unité', 'Achats', 'Quantité', 'Total payé', 'Prix moyen', 'Moins cher', 'Plus cher', 'Dernier prix', 'Écart %', 'Économie possible', 'Fournisseurs']);
   r.achats.articles.forEach(a => rows.push(a.avecPrix
@@ -5172,8 +5197,10 @@ function exportRentabilitePDF() {
       <div><h2>4. Où va l'argent</h2><table><thead><tr><th>Poste</th><th class="n">Montant</th><th class="n">% dép.</th><th class="n">% rec.</th></tr></thead><tbody>
         ${r.depenses.parCategorie.map(x => `<tr><td>${e(labelCategorieDepense(x.categorie))}</td><td class="n">${n(x.montant)}</td><td class="n">${rtPct(x.pctDepenses)}</td><td class="n">${rtPct(x.pctRecettes)}</td></tr>`).join('') || '<tr><td colspan="4" class="vide">Aucune dépense</td></tr>'}
         <tr class="tot"><td>Total</td><td class="n">${n(r.depenses.total)}</td><td></td><td></td></tr></tbody></table>
-      ${r.achats.articles.length ? `<h3>Produits qui coûtent le plus</h3><table><thead><tr><th>Produit</th><th class="n">Total</th><th class="n">Prix min–max</th><th class="n">Dernier</th></tr></thead><tbody>
-        ${r.achats.articles.slice(0, 10).map(a => `<tr><td>${e(a.article)}${a.avecPrix ? ` / ${e(a.unite)}` : ''}</td><td class="n">${n(a.montant)}</td><td class="n">${a.avecPrix ? `${n(a.prixMin)}–${n(a.prixMax)}` : ''}</td><td class="n">${a.avecPrix ? n(a.dernierPrix) : ''}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      ${(r.elements?.lignes || []).length ? `<h3>Coût par élément</h3><table><thead><tr><th>Élément</th><th class="n">Payé</th><th class="n">Utilisé</th><th class="n">Coût / unité</th></tr></thead><tbody>
+        ${r.elements.lignes.slice(0, 15).map(l => `<tr><td>${e(l.element)}</td><td class="n">${l.paye ? n(l.paye) : ''}</td><td class="n">${l.utilise ? `${n(l.utilise)} ${e(l.unite || '')}` : ''}</td><td class="n">${l.coutUnitaire !== null ? n(l.coutUnitaire) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${r.achats.articles.some(a => a.avecPrix) ? `<h3>Prix payés</h3><table><thead><tr><th>Produit</th><th class="n">Total</th><th class="n">Prix min–max</th><th class="n">Dernier</th></tr></thead><tbody>
+        ${r.achats.articles.filter(a => a.avecPrix).slice(0, 10).map(a => `<tr><td>${e(a.article)}${a.avecPrix ? ` / ${e(a.unite)}` : ''}</td><td class="n">${n(a.montant)}</td><td class="n">${a.avecPrix ? `${n(a.prixMin)}–${n(a.prixMax)}` : ''}</td><td class="n">${a.avecPrix ? n(a.dernierPrix) : ''}</td></tr>`).join('')}</tbody></table>` : ''}</div>
     </div>
     <h2>5. Jour par jour</h2>
     <table><thead><tr><th>Date</th><th class="n">Nourriture</th>${typesJour.map(ty => `<th class="n">${e(labelTypeBoisson(ty))}</th>`).join('')}<th class="n">Boissons</th><th class="n">Recettes</th><th class="n">Espèces</th><th class="n">Dépenses</th><th class="n">Versé</th><th>Bordereau</th></tr></thead><tbody>

@@ -123,7 +123,57 @@ function analyserAchats(depenses) {
   return { articles, totalDetaille, nonDetaille };
 }
 
-function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, versements, etatStock, debut, fin }) {
+// Clé de rapprochement entre une ligne de dépense et un article de fournitures :
+// « Omo », « omo » et « OMO » ; « Tomates » et « tomate » donnent la même clé.
+const cleElement = (nom) => cleArticle(nom).split(' ').map(m => (m.length > 3 ? m.replace(/[sx]$/, '') : m)).join(' ');
+
+// Coût par élément (2026-12-07) : chaque produit noté dans les dépenses et chaque article des
+// fournitures, rapprochés par leur nom. Payé = lignes de dépenses de la période. Reçu / utilisé =
+// stock des fournitures (utilisé = sorties + manquants aux comptages). Coût unitaire = payé ÷ reçu,
+// seulement quand les deux sont connus sur la période.
+function coutParElement(achatsArticles, etatFournitures) {
+  const elements = new Map();
+  const el = (nom) => {
+    const cle = cleElement(nom);
+    if (!elements.has(cle)) elements.set(cle, { element: nom, paye: 0, nbAchats: 0, categories: new Set(), unite: null, recu: null, utilise: null, stockFin: null, fourniture: false });
+    return elements.get(cle);
+  };
+  for (const a of achatsArticles || []) {
+    const e = el(a.article);
+    e.paye += a.montant;
+    e.nbAchats += a.nbAchats;
+    a.categories.forEach(c => e.categories.add(c));
+  }
+  for (const l of etatFournitures?.lignes || []) {
+    const utilise = Math.round((l.sorties + Math.max(0, l.ecart)) * 100) / 100;
+    const deja = elements.has(cleElement(l.nom));
+    // Article de fournitures sans achat ni mouvement sur la période : rien à montrer.
+    if (!deja && !l.entrees && !utilise) continue;
+    const e = el(l.nom);
+    e.element = l.nom; // nom de la fiche fournitures, plus stable que la saisie libre
+    e.fourniture = true;
+    e.unite = l.unite;
+    e.recu = l.entrees;
+    e.utilise = utilise;
+    e.stockFin = l.stockFin;
+  }
+  const lignes = [...elements.values()].map(e => {
+    const coutUnitaire = e.paye > 0 && e.recu > 0 ? Math.round(e.paye / e.recu) : null;
+    return {
+      ...e,
+      categories: [...e.categories],
+      coutUnitaire,
+      coutUtilise: coutUnitaire !== null && e.utilise ? Math.round(coutUnitaire * e.utilise) : null,
+    };
+  }).sort((a, b) => b.paye - a.paye || a.element.localeCompare(b.element, 'fr'));
+  return {
+    lignes,
+    totalPaye: lignes.reduce((s, l) => s + l.paye, 0),
+    fournituresSansPrix: lignes.filter(l => l.fourniture && l.recu > 0 && !l.paye).length,
+  };
+}
+
+function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, versements, etatStock, etatFournitures, debut, fin }) {
   const menuById = new Map((menu || []).map(m => [m.id, m]));
   const prixAchat = prixAchatBoissons(menu, mouvementsBoissons, fin);
   const encaissees = (factures || []).filter(estEncaissee);
@@ -292,6 +342,7 @@ function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, vers
 
   // ── Achats détaillés ──
   const achats = analyserAchats(depensesPeriode);
+  const elements = coutParElement(achats.articles, etatFournitures);
 
   // ── Versements ──
   // Espèces encaissées et dépenses payées en espèces d'un intervalle de jours (toutes dates
@@ -333,7 +384,7 @@ function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, vers
   const result = {
     debut, fin, nbJours: jours.length,
     reperes: REPERES,
-    recettes, nourriture, boissons, depenses: depensesResume, compte, achats,
+    recettes, nourriture, boissons, depenses: depensesResume, compte, achats, elements,
     versements: { liste: listeVersements, total: totalVerse, nb: listeVersements.length },
     caisse,
     parJour: joursListe,
@@ -422,4 +473,4 @@ function pistesEconomie(r) {
   return pistes.sort((a, b) => ordre[a.niveau] - ordre[b.niveau] || (b.montant || 0) - (a.montant || 0));
 }
 
-module.exports = { computeRentabilite, prixAchatBoissons, analyserAchats, pistesEconomie, cleArticle, REPERES };
+module.exports = { computeRentabilite, prixAchatBoissons, analyserAchats, coutParElement, cleElement, pistesEconomie, cleArticle, REPERES };
