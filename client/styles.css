@@ -763,7 +763,7 @@ mark.search-hl {
 .kpi-value-big.positif { color: #2e7d32; }
 .kpi-value-big.negatif { color: var(--danger); }
 .rapport-section-title { font-size: 1.05rem; font-weight: 800; color: var(--dark); margin: 8px 0 4px; }
-.rapport-section-hint  { font-size: .8rem; color: var(--gray); margin-bottom: 12px; }
+.rapport-section-hint  { display: none; } /* 2026-12-07 : pas de remarque dans les rapports, seulement les chiffres */
 .montant-negatif { color: var(--danger); font-weight: 700; }
 
 /* Sur place / À emporter : choix en deux boutons (pré-sélectionné par la règle) */

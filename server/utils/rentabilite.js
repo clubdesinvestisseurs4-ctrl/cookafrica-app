@@ -18,6 +18,8 @@
 //     dépenses ne sortent PAS de la caisse : elles sont payées avec des retraits en banque ou
 //     de l'argent apporté par le patron (fonctionnement confirmé le 2026-12-05). Attendu d'un
 //     versement = espèces encaissées des jours qu'il couvre.
+//     Le suivi commence au premier jour couvert par un versement saisi (2026-12-07) : les recettes
+//     d'avant ont été versées avant que l'application ne serve à les noter.
 // Logique pure, testée dans test/rentabilite.test.js.
 
 const { estEncaissee, estVente } = require('./bilan');
@@ -173,7 +175,7 @@ function coutParElement(achatsArticles, etatFournitures) {
   };
 }
 
-function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, versements, etatStock, etatFournitures, debut, fin }) {
+function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, versements, tousVersements, etatStock, etatFournitures, debut, fin }) {
   const menuById = new Map((menu || []).map(m => [m.id, m]));
   const prixAchat = prixAchatBoissons(menu, mouvementsBoissons, fin);
   const encaissees = (factures || []).filter(estEncaissee);
@@ -366,20 +368,24 @@ function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, vers
   const totalVerse = listeVersements.reduce((s, v) => s + v.montant, 0);
   // Espèces des jours de la période qu'aucun versement ne couvre encore : ce qui reste à verser.
   const couverts = new Set();
-  for (const v of versementsActifs) {
-    if (!v.periodeDebut) continue;
+  const pourCouverture = (tousVersements || versementsActifs).filter(v => !v.supprime && v.periodeDebut);
+  for (const v of pourCouverture) {
     for (const d of joursEntre(v.periodeDebut, v.periodeFin || v.periodeDebut)) couverts.add(d);
   }
+  // Avant le premier jour couvert : déjà versé (hors application). Sans aucun versement : rien à suivre.
+  const debutSuivi = pourCouverture.map(v => v.periodeDebut).sort()[0] || null;
+  const aSuivre = (date) => debutSuivi !== null && date >= debutSuivi && !couverts.has(date);
   const especesPeriode = especesEntre(debut, fin);
   const caisse = {
     especesEncaissees: especesPeriode,
     autresPaiements: recettesEntre(debut, fin) - especesPeriode,
     verse: totalVerse,
-    resteAVerser: encaissees.filter(f => dansPeriode(f.date, debut, fin) && (f.modePaiement || 'especes') === 'especes' && !couverts.has(f.date))
+    resteAVerser: encaissees.filter(f => dansPeriode(f.date, debut, fin) && (f.modePaiement || 'especes') === 'especes' && aSuivre(f.date))
       .reduce((s, f) => s + (f.total || 0), 0),
+    debutSuivi,
   };
   const joursListe = [...parJour.values()].sort((a, b) => a.date.localeCompare(b.date))
-    .map(j => ({ ...j, couvertParVersement: couverts.has(j.date) }));
+    .map(j => ({ ...j, couvertParVersement: couverts.has(j.date), avantSuivi: debutSuivi === null || j.date < debutSuivi }));
 
   const result = {
     debut, fin, nbJours: jours.length,

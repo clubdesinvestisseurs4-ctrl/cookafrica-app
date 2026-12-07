@@ -3365,7 +3365,6 @@ async function loadRapport() {
   // Sur place / à emporter : toutes les commandes FACTURÉES de la période (même règle que la
   // page Facturation), pas seulement le canal en ligne.
   document.getElementById('rapp-par-mode-conso').innerHTML = `
-    <li style="font-size:.75rem;color:var(--gray)"><span>${t('rapports.mode_factures_hint')}</span></li>
     <li><span><i class="fas fa-utensils"></i> ${t('rapports.mode_sur_place')}</span><strong>${data.commandesSurPlace ?? 0}</strong></li>
     <li><span><i class="fas fa-shopping-bag"></i> ${t('rapports.mode_a_emporter')}</span><strong>${data.commandesAEmporter ?? 0}</strong></li>
     <li><span><i class="fas fa-drumstick-bite"></i> ${t('rapports.plats_a_emporter')}</span><strong>${data.platsAEmporter ?? 0}</strong></li>
@@ -3734,8 +3733,7 @@ async function exportPDF() {
       <thead><tr><th>${e(t('boissons.th_type'))}</th><th class="n">${e(t('boissons.th_qte'))}</th><th class="n">${e(t('boissons.th_montant'))}</th></tr></thead>
       <tbody>${typesB.map(ty => `<tr><td>${e(labelTypeBoisson(ty.type))}</td><td class="n">${n(ty.quantite)}</td><td class="n">${n(ty.total)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td>${e(t('boissons.total'))}</td><td class="n">${n(bpt.totaux.quantite)}</td><td class="n">${n(bpt.totaux.total)}</td></tr></tfoot>
-    </table>
-    <p class="note">${e(t('boissons.hint'))}</p>` : '';
+    </table>` : '';
 
   w.document.open();
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${e(t('export.titre'))} ${e(debut)} – ${e(fin)}</title>
@@ -3770,7 +3768,6 @@ async function exportPDF() {
     <header><div><h1>${e(t('export.titre'))}</h1><div>${e(t('export.pdf_montants_en', { devise }))}</div></div>
       <div class="meta">${e(t('export.periode'))} : <b>${e(periode)}</b><br>${e(t('export.genere_le'))} ${e(new Date().toLocaleString(SITE.currency.locale))}</div></header>
     ${recettes}${lignesDep}${point}${boissons}
-    <footer>${e(t('export.pdf_pied'))}</footer>
     </body></html>`);
   w.document.close();
   // Script du rapport bloqué par la CSP de l'app : on ajuste et on déclenche l'impression d'ici.
@@ -4125,9 +4122,7 @@ async function exportStockBoissonsPDF() {
             <td class="n">${nv(l.prixAchat)}</td><td class="n">${n(l.valeurStock)}</td><td class="n">${nv(l.valeurAchat)}</td></tr>`).join('');
       }).join('') || '<tr><td colspan="11" class="vide">Aucun mouvement sur cette période</td></tr>'}</tbody>
       <tfoot><tr><td colspan="7">Total</td><td class="n">${n(tt.bouteillesEnStock)}</td><td></td><td class="n">${n(tt.valeurStock)}</td><td class="n">${n(tt.valeurAchat)}</td></tr></tfoot>
-    </table>
-    <p class="note">✓ = stock compté le soir (sinon calculé : entrées − sorties). Prix d'achat = dernier prix saisi sur une entrée de stock.
-      Un stock négatif signale une saisie à vérifier ; il n'est pas compté dans la valeur.</p>`;
+    </table>`;
 
   w.document.open();
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Stock boissons ${esc(e.fin)}</title>
@@ -4159,7 +4154,6 @@ async function exportStockBoissonsPDF() {
       <div class="meta">Période : <b>du ${esc(fmtDateOnly(e.debut))} au ${esc(fmtDateOnly(e.fin))}</b><br>Stock arrêté au ${esc(fmtDateOnly(e.fin))}<br>Généré le ${esc(new Date().toLocaleString('fr-FR'))}</div></header>
     <h2>1. Valorisation du stock restant</h2>
     ${resume}${types}${detail}
-    <footer>Stock saisi à la main (entrées, sorties du soir, comptages) — page Stock boissons.</footer>
     </body></html>`);
   w.document.close();
   setTimeout(() => {
@@ -4930,8 +4924,9 @@ async function loadRentabilite() {
 // Petits blocs communs
 const rtChiffre = (label, valeur, sous = '', classe = '') =>
   `<div class="rt-chiffre"><span>${escapeHtml(label)}</span><b class="${classe}">${valeur}</b>${sous ? `<small>${sous}</small>` : ''}</div>`;
-const rtBloc = (titre, contenu, note = '') =>
-  `<section class="rt-bloc"><h3>${escapeHtml(titre)}</h3>${contenu}${note ? `<p class="sobre-note">${note}</p>` : ''}</section>`;
+// Pas de remarque sous les blocs (2026-12-07, demande du patron : seulement les chiffres).
+const rtBloc = (titre, contenu) =>
+  `<section class="rt-bloc"><h3>${escapeHtml(titre)}</h3>${contenu}</section>`;
 const rtVide = (txt) => `<p class="rt-vide">${escapeHtml(txt)}</p>`;
 const rtPeriodeTxt = (r) => (r.debut === r.fin ? fmtDateOnly(r.debut) : `${fmtDateOnly(r.debut)} au ${fmtDateOnly(r.fin)}`);
 
@@ -4948,7 +4943,7 @@ function rtBlocElements(r) {
       <div class="table-wrapper"><table class="data-table compact-table" id="rt-achats">
       <thead><tr><th>Élément</th><th class="n">Achats</th><th class="n">Payé</th>${avecFo ? '<th class="n">Reçu</th><th class="n">Utilisé</th><th class="n">Coût par unité</th><th class="n">Coût de l\'utilisé</th>' : ''}</tr></thead>
       <tbody>${el.lignes.map(l => `<tr data-nom="${e(l.element.toLowerCase())}"><td>${e(l.element)}</td>
-        <td class="n">${l.nbAchats || ''}</td><td class="n">${l.paye ? rtN(l.paye) : (l.fourniture && l.recu ? '<span class="rt-manque">non noté</span>' : '')}</td>
+        <td class="n">${l.nbAchats || ''}</td><td class="n">${l.paye ? rtN(l.paye) : (l.fourniture && l.recu ? '—' : '')}</td>
         ${avecFo ? `<td class="n">${l.recu ? qte(l.recu, l.unite) : ''}</td><td class="n">${l.utilise ? qte(l.utilise, l.unite) : ''}</td>
         <td class="n">${l.coutUnitaire !== null ? `${rtN(l.coutUnitaire)} / ${e(l.unite)}` : ''}</td><td class="n">${l.coutUtilise !== null ? rtN(l.coutUtilise) : ''}</td>` : ''}</tr>`).join('')}</tbody>
       <tfoot><tr><td>Total</td><td></td><td class="n">${rtN(el.totalPaye)}</td>${avecFo ? '<td></td><td></td><td></td><td></td>' : ''}</tr></tfoot>
@@ -4965,12 +4960,11 @@ const RT_ONGLETS = {
     const ligne = (label, m, classe = '') => `<tr class="${classe}"><td>${label}</td><td class="n">${rtN(m)}</td><td class="n rt-gris">${rtPct(rtPart(Math.abs(m), r.recettes.total))}</td></tr>`;
     const n = r.nourriture;
     const b = r.boissons;
-    const points = r.pistes.filter(p => p.niveau !== 'info' || p.titre.includes('pas encore versées')).slice(0, 6);
     return `<div class="rt-chiffres">
         ${rtChiffre('Recettes', fmt(r.recettes.total), `${r.recettes.nbVentes} factures payées`)}
         ${rtChiffre('Dépenses', fmt(r.depenses.total), `${r.depenses.nb} dépenses`)}
         ${rtChiffre(benef ? 'Bénéfice' : 'Perte', fmt(c.resultat), c.resultatPct === null ? '' : `${rtPct(c.resultatPct)} des recettes`, benef ? 'positif' : 'negatif')}
-        ${rtChiffre('Espèces à verser', fmt(r.caisse.resteAVerser), 'jours sans versement')}
+        ${rtChiffre('Reste à verser', fmt(r.caisse.resteAVerser))}
       </div>
       <div class="rt-deux">
         ${rtBloc('Compte de la période', `<table class="rt-table"><tbody>
@@ -4992,9 +4986,6 @@ const RT_ONGLETS = {
             <tr class="rt-total"><td>Marge</td><td class="n">${rtN(n.marge)}</td><td class="n">${rtN(b.marge)}</td></tr>
             <tr><td class="rt-gris">Marge %</td><td class="n rt-gris">${rtPct(n.coutPct === null ? null : Math.round((100 - n.coutPct) * 10) / 10)}</td><td class="n rt-gris">${rtPct(b.margePct)}</td></tr>
           </tbody></table>`, `Coût nourriture = marché vivrier. Coût boissons = prix d'achat des bouteilles vendues.${b.caSansCout ? ` ${fmt(b.caSansCout)} de boissons sans prix d'achat ne sont pas comptées.` : ''}`)}
-          ${rtBloc('À vérifier', points.length
-            ? `<ul class="rt-points">${points.map(p => `<li class="${p.niveau === 'alerte' ? 'rt-alerte' : ''}"><b>${e(p.titre)}</b><br><span>${e(p.texte)}</span></li>`).join('')}</ul>`
-            : rtVide('Rien à signaler.'))}
         </div>
       </div>`;
   },
@@ -5006,10 +4997,10 @@ const RT_ONGLETS = {
     let html = rtBloc('Ventes par type', types.length ? `<div class="table-wrapper"><table class="data-table compact-table rt-types">
       <thead><tr><th>Type</th><th class="n">Vendues</th><th class="n">Recettes</th><th class="n">Coût d'achat</th><th class="n">Marge</th><th class="n">Marge %</th></tr></thead>
       <tbody>${types.map(ty => `<tr class="rt-ligne-type" data-type="${ty.type}"><td><span class="rt-fleche">▸</span> ${e(labelTypeBoisson(ty.type))}</td>
-        <td class="n">${rtN(ty.quantite)}</td><td class="n">${rtN(ty.ca)}</td><td class="n">${rtN(ty.cout)}${ty.caSansCout ? '*' : ''}</td>
+        <td class="n">${rtN(ty.quantite)}</td><td class="n">${rtN(ty.ca)}</td><td class="n">${rtN(ty.cout)}</td>
         <td class="n">${rtN(ty.marge)}</td><td class="n">${rtPct(ty.margePct)}</td></tr>
         ${ty.articles.map(a => `<tr class="rt-ligne-article" data-parent="${ty.type}" hidden><td>${e(a.nom)}</td><td class="n">${rtN(a.quantite)}</td><td class="n">${rtN(a.ca)}</td>
-          <td class="n">${a.prixAchat === null ? '<span class="rt-manque">prix ?</span>' : `${rtN(a.cout)}`}</td><td class="n">${a.marge === null ? '' : rtN(a.marge)}</td><td class="n">${a.marge === null ? '' : rtPct(a.margePct)}</td></tr>`).join('')}`).join('')}</tbody>
+          <td class="n">${a.prixAchat === null ? '—' : rtN(a.cout)}</td><td class="n">${a.marge === null ? '' : rtN(a.marge)}</td><td class="n">${a.marge === null ? '' : rtPct(a.margePct)}</td></tr>`).join('')}`).join('')}</tbody>
       <tfoot><tr><td>Total</td><td class="n">${rtN(types.reduce((s, x) => s + x.quantite, 0))}</td><td class="n">${rtN(b.ca)}</td><td class="n">${rtN(b.cout)}</td><td class="n">${rtN(b.marge)}</td><td class="n">${rtPct(b.margePct)}</td></tr></tfoot>
       </table></div>` : rtVide('Aucune boisson vendue sur la période.'),
       `Cliquez sur un type pour voir chaque boisson.${b.caSansCout ? ` * ${fmt(b.caSansCout)} de ventes sans prix d'achat : <a href="#" onclick="ouvrirPrixAchat(true);return false">renseigner les prix</a>.` : ''}`);
@@ -5018,7 +5009,7 @@ const RT_ONGLETS = {
       html += rtBloc(`Stock au ${fmtDateOnly(r.fin)}`, `<div class="table-wrapper"><table class="data-table compact-table">
         <thead><tr><th>Type</th><th class="n">Bouteilles</th><th class="n">Valeur à l'achat</th><th class="n">Valeur à la vente</th></tr></thead>
         <tbody>${st.parType.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelTypeBoisson(p.type))}</td><td class="n">${rtN(p.bouteilles)}</td>
-          <td class="n">${rtN(p.valeurAchat)}${p.sansPrixAchat ? '*' : ''}</td><td class="n">${rtN(p.valeurStock)}</td></tr>`).join('')}</tbody>
+          <td class="n">${rtN(p.valeurAchat)}</td><td class="n">${rtN(p.valeurStock)}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td>Total</td><td class="n">${rtN(st.totaux.bouteillesEnStock)}</td><td class="n">${rtN(st.totaux.valeurAchat)}</td><td class="n">${rtN(st.totaux.valeurStock)}</td></tr></tfoot>
         </table></div>`, st.totaux.sansPrixAchat ? `* ${st.totaux.sansPrixAchat} boisson(s) en stock sans prix d'achat.` : '');
     }
@@ -5057,7 +5048,7 @@ const RT_ONGLETS = {
     return `<div class="rt-chiffres">
         ${rtChiffre('Recettes en espèces', fmt(ca.especesEncaissees), ca.autresPaiements ? `+ ${fmt(ca.autresPaiements)} mobile money / carte` : '')}
         ${rtChiffre('Versé en banque', fmt(ca.verse), `${vs.nb} versement(s)`)}
-        ${rtChiffre('Reste à verser', fmt(ca.resteAVerser), 'jours sans versement', ca.resteAVerser > 0 ? 'negatif' : '')}
+        ${rtChiffre('Reste à verser', fmt(ca.resteAVerser), '', ca.resteAVerser > 0 ? 'negatif' : '')}
       </div>
       ${rtBloc('Versements', vs.liste.length ? `<div class="table-wrapper"><table class="data-table compact-table">
         <thead><tr><th>Date du dépôt</th><th>Bordereau</th><th>Recettes du</th><th class="n">Espèces de ces jours</th><th class="n">Versé</th><th class="n">Écart</th></tr></thead>
@@ -5079,13 +5070,13 @@ const RT_ONGLETS = {
         ${typesJour.map(ty => `<th class="n rt-type-col">${e(labelTypeBoisson(ty))}</th>`).join('')}</tr></thead>
       <tbody>${r.parJour.map(j => `<tr class="${j.total || j.depenses || j.verse ? '' : 'rt-jour-vide'}"><td>${e(fmtDateOnly(j.date))}</td>
         <td class="n">${rtN(j.nourriture)}</td><td class="n">${rtN(j.boissons)}</td><td class="n"><b>${rtN(j.total)}</b></td>
-        <td class="n">${rtN(j.especes)}${j.especes && !j.couvertParVersement ? ' <span class="rt-gris" title="Pas encore versé">•</span>' : ''}</td>
+        <td class="n">${rtN(j.especes)}</td>
         <td class="n">${j.depenses ? rtN(j.depenses) : ''}</td><td class="n">${j.verse ? rtN(j.verse) : ''}</td>
         ${typesJour.map(ty => `<td class="n rt-type-col">${j.parType[ty] ? rtN(j.parType[ty]) : ''}</td>`).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><td>Total</td><td class="n">${rtN(somme(j => j.nourriture))}</td><td class="n">${rtN(somme(j => j.boissons))}</td><td class="n">${rtN(somme(j => j.total))}</td>
         <td class="n">${rtN(somme(j => j.especes))}</td><td class="n">${rtN(somme(j => j.depenses))}</td><td class="n">${rtN(somme(j => j.verse))}</td>
         ${typesJour.map(ty => `<td class="n rt-type-col">${rtN(somme(j => j.parType[ty] || 0))}</td>`).join('')}</tr></tfoot>
-      </table></div><p class="sobre-note">• espèces pas encore couvertes par un versement. Colonnes de droite : boissons par type.</p>`;
+      </table></div>`;
   },
 };
 
@@ -5149,8 +5140,6 @@ function exportRentabiliteCSV() {
   rows.push(['Date', 'N° bordereau', 'Banque', 'Montant', 'Recettes du', 'au', 'Espèces de ces jours (à verser)', 'Écart', 'Note']);
   r.versements.liste.forEach(v => rows.push([v.date, v.reference, v.banque, v.montant, v.periodeDebut || '', v.periodeFin || '', v.attendu ?? '', v.ecart ?? '', v.note]));
   rows.push([], ['Recettes en espèces', r.caisse.especesEncaissees], ['Autres paiements (mobile money, carte)', r.caisse.autresPaiements], ['Versé en banque', r.caisse.verse], ['Espèces pas encore versées', r.caisse.resteAVerser]);
-  section('Points à vérifier');
-  r.pistes.forEach(p => rows.push([p.niveau, p.titre, p.texte, p.montant ?? '']));
 
   const cellule = (v) => typeof v === 'number' ? String(v) : `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = rows.map(l => l.map(cellule).join(';')).join('\r\n');
@@ -5179,13 +5168,13 @@ function exportRentabilitePDF() {
         ${lc('<b>= Recettes encaissées</b>', r.recettes.total, 'tot')}${lc('− Marché vivrier', -c.marcheVivrier)}${lc('− Achats boissons', -c.achatsBoissons)}
         ${lc('<b>= Marge brute</b>', c.margeBrute, 'tot')}${lc('− Frais généraux', -c.fraisGeneraux)}${lc('− Personnel', -c.personnel)}
         ${lc(`<b>= ${c.resultat >= 0 ? 'Bénéfice' : 'Perte'}</b>`, c.resultat, `tot ${c.resultat >= 0 ? 'pos' : 'neg'}`)}
-      </tbody></table>${r.recettes.nonEncaisse ? `<p class="note">Factures pas encore payées : ${n(r.recettes.nonEncaisse)}</p>` : ''}</div>
+      </tbody></table></div>
       <div><h2>2. Nourriture et boissons</h2><table><thead><tr><th></th><th class="n">Nourriture</th><th class="n">Boissons</th></tr></thead><tbody>
         <tr><td>Recettes</td><td class="n">${n(r.nourriture.ca)}</td><td class="n">${n(r.boissons.ca)}</td></tr>
         <tr><td>Coût (marché / prix d'achat)</td><td class="n">${n(r.nourriture.coutMarche)}</td><td class="n">${n(r.boissons.cout)}</td></tr>
         <tr class="tot"><td>Ce que ça rapporte</td><td class="n">${n(r.nourriture.marge)}</td><td class="n">${n(r.boissons.marge)}</td></tr>
         <tr><td>Coût matière / marge %</td><td class="n">${rtPct(r.nourriture.coutPct)}</td><td class="n">${rtPct(r.boissons.margePct)}</td></tr>
-      </tbody></table>${r.boissons.caSansCout ? `<p class="note">${n(r.boissons.caSansCout)} de boissons vendues sans prix d'achat (non comptées dans la marge).</p>` : ''}</div>
+      </tbody></table></div>
     </div>
     <div class="cols">
       <div><h2>3. Boissons par type</h2><table><thead><tr><th>Type</th><th class="n">Qté</th><th class="n">Recettes</th><th class="n">Coût</th><th class="n">Marge</th><th class="n">%</th></tr></thead><tbody>
@@ -5210,8 +5199,7 @@ function exportRentabilitePDF() {
     <table><thead><tr><th>Dépôt</th><th>Bordereau</th><th class="n">Montant</th><th>Recettes couvertes</th><th class="n">Espèces de ces jours</th><th class="n">Écart</th></tr></thead><tbody>
       ${r.versements.liste.map(v => `<tr><td>${e(fmtDateOnly(v.date))}</td><td>${e(v.reference)}${v.banque ? ` (${e(v.banque)})` : ''}</td><td class="n">${n(v.montant)}</td><td>${v.periodeDebut ? `${e(fmtDateOnly(v.periodeDebut))} → ${e(fmtDateOnly(v.periodeFin))}` : '—'}</td><td class="n">${v.attendu === undefined ? '' : n(v.attendu)}</td><td class="n">${v.ecart === undefined ? '' : n(v.ecart)}</td></tr>`).join('') || '<tr><td colspan="6" class="vide">Aucun versement</td></tr>'}
     </tbody></table>
-    <p class="note">Recettes en espèces ${n(r.caisse.especesEncaissees)} · versé ${n(r.caisse.verse)} · pas encore versé <b>${n(r.caisse.resteAVerser)}</b>. Les dépenses sont payées à part (retrait ou patron) : elles ne sont pas déduites.</p>
-    ${r.pistes.length ? `<h2>7. Points à vérifier</h2><ul class="pistes">${r.pistes.map(p => `<li class="${p.niveau}"><b>${e(p.titre)}</b> — ${e(p.texte)}</li>`).join('')}</ul>` : ''}`;
+    <table class="etroit"><tbody><tr><td>Recettes en espèces</td><td class="n">${n(r.caisse.especesEncaissees)}</td></tr><tr><td>Versé</td><td class="n">${n(r.caisse.verse)}</td></tr><tr class="tot"><td>Reste à verser</td><td class="n">${n(r.caisse.resteAVerser)}</td></tr></tbody></table>`;
 
   w.document.open();
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Rentabilité ${e(r.debut)} – ${e(r.fin)}</title><style>
@@ -5239,7 +5227,6 @@ function exportRentabilitePDF() {
     <header><div><h1>Rentabilité — Cook Africa</h1><div>Montants en ${e(SITE.currency.label)}</div></div>
       <div class="meta">Période : <b>${e(periode)}</b><br>Généré le ${e(new Date().toLocaleString(SITE.currency.locale))}</div></header>
     ${html}
-    <footer>Recettes = factures payées (date de la commande). Coût des boissons = quantité vendue × prix d'achat. Résultat identique au bilan de la page Rapports.</footer>
   </body></html>`);
   w.document.close();
   setTimeout(() => {

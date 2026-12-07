@@ -177,3 +177,15 @@ test('coût par élément : dépenses et fournitures rapprochées par le nom', (
   assert.strictEqual(r.lignes.some(l => l.element === 'Mouchoirs'), false);
   assert.deepStrictEqual([r.totalPaye, r.fournituresSansPrix], [9000, 1]);
 });
+
+test('reste à verser : rien avant le premier jour couvert par un versement saisi', () => {
+  // Versement saisi plus tard (déposé le 03/12) couvrant le 02/12 : le 30/11 et le 01/12, d'avant
+  // le début du suivi, sont considérés déjà versés.
+  const tard = [{ id: 'v9', date: '2026-12-03', reference: 'BRD-009', montant: 1000, periodeDebut: '2026-12-02', periodeFin: '2026-12-02' }];
+  const r = computeRentabilite({ factures: FACTURES, menu: MENU, depenses: DEPENSES, mouvementsBoissons: [], versements: [], tousVersements: tard, debut: '2026-11-30', fin: '2026-12-01' });
+  assert.strictEqual(r.caisse.resteAVerser, 0);
+  assert.strictEqual(r.caisse.debutSuivi, '2026-12-02');
+  // Aucun versement saisi : rien à suivre.
+  const vide = computeRentabilite({ factures: FACTURES, menu: MENU, depenses: DEPENSES, mouvementsBoissons: [], versements: [], tousVersements: [], debut: '2026-11-30', fin: '2026-12-01' });
+  assert.strictEqual(vide.caisse.resteAVerser, 0);
+});

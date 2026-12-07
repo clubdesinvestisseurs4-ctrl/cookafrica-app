@@ -56,8 +56,11 @@ router.get('/', async (req, res) => {
     const cached = cache.get(cacheKey);
     if (cached) return res.json(cached);
 
-    const versementsSnap = await db.collection('versements').where('date', '>=', debut).where('date', '<=', fin).get();
-    const versements = versementsSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(v => !v.supprime);
+    // Tous les versements (petite collection) : un dépôt fait après la période peut couvrir des
+    // jours de la période, et le premier jour couvert marque le début du suivi des versements.
+    const tousSnap = await db.collection('versements').get();
+    const tousVersements = tousSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(v => !v.supprime);
+    const versements = tousVersements.filter(v => v.date >= debut && v.date <= fin);
     const plusTot = versements.map(v => v.periodeDebut).filter(Boolean).sort()[0];
     const debutLecture = plusTot && plusTot < debut ? (plusTot < decaler(debut, -RECUL_VERSEMENTS) ? decaler(debut, -RECUL_VERSEMENTS) : plusTot) : debut;
 
@@ -76,6 +79,7 @@ router.get('/', async (req, res) => {
       depenses: depensesSnap.docs.map(d => ({ id: d.id, ...d.data() })),
       mouvementsBoissons: mouvements,
       versements,
+      tousVersements,
       etatStock: calculerEtat({ boissons, mouvements, debut, fin }),
       etatFournitures: etatFournitures({ articles: foArticles, mouvements: foMouvements, debut, fin }),
       debut, fin,
