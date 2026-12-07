@@ -149,3 +149,13 @@ test('versement : référence et montant requis, jours couverts cohérents', () 
   // Un seul jour couvert : fin = début.
   assert.strictEqual(validerVersement({ date: '2026-12-02', reference: 'A', montant: 5, periodeDebut: '2026-12-01' }).data.periodeFin, '2026-12-01');
 });
+
+test('achats « produit + montant » : totalisés, sans comparaison de prix', () => {
+  const a = analyserAchats([
+    { categorie: 'marche-vivres', date: '2026-12-01', montant: 5000, lignes: [{ article: 'Tomate', montant: 3000 }, { article: 'Oignon', montant: 2000 }] },
+    { categorie: 'marche-vivres', date: '2026-12-02', montant: 4000, lignes: [{ article: 'tomate', montant: 4000 }] },
+  ]);
+  const tomate = a.articles.find(x => x.article.toLowerCase() === 'tomate');
+  assert.deepStrictEqual([tomate.montant, tomate.nbAchats, tomate.avecPrix, tomate.economiePossible], [7000, 2, false, 0]);
+  assert.strictEqual(a.totalDetaille, 9000);
+});

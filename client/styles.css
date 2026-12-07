@@ -1333,7 +1333,7 @@ mark.search-hl {
 
 /* Dépenses : détail des achats */
 .dep-lignes-wrap { overflow-x: auto; }
-.dep-lignes { width: 100%; border-collapse: collapse; min-width: 500px; }
+.dep-lignes { width: 100%; border-collapse: collapse; min-width: 300px; }
 .dep-lignes th { font-size: .75rem; color: var(--gray); text-align: left; font-weight: 600; padding: 0 4px 4px; }
 .dep-lignes td { padding: 2px 3px; }
 .dep-lignes input { width: 100%; padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: .88rem; }

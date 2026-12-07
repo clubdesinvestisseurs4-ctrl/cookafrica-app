@@ -49,7 +49,7 @@ router.get('/articles', async (_req, res) => {
           for (const l of d.lignes || []) {
             const cle = cleArticle(l.article);
             const prev = parNom.get(cle);
-            parNom.set(cle, { article: l.article, unite: l.unite, dernierPrix: l.prixUnitaire, categorie: d.categorie, nb: (prev?.nb || 0) + 1 });
+            parNom.set(cle, { article: l.article, unite: l.unite ?? prev?.unite ?? null, dernierPrix: l.prixUnitaire ?? prev?.dernierPrix ?? null, categorie: d.categorie, nb: (prev?.nb || 0) + 1 });
           }
         });
       return {

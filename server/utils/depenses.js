@@ -93,10 +93,20 @@ function validerLignes(brut) {
   const lignes = [];
   for (const l of brut) {
     const article = String(l?.article || '').trim().replace(/\s+/g, ' ');
-    const vide = !article && (l?.prixUnitaire === '' || l?.prixUnitaire === undefined || l?.prixUnitaire === null);
+    const absent = (v) => v === '' || v === undefined || v === null;
+    // 2026-12-06 : saisie simple « produit + montant » (quantités et prix unitaires rarement
+    // connus au marché). L'ancien format (quantité × prix unitaire) reste accepté.
+    const simple = absent(l?.prixUnitaire) && absent(l?.quantite) && !absent(l?.montant);
+    const vide = !article && absent(l?.prixUnitaire) && absent(l?.montant);
     if (vide) continue;
     if (!article) return { error: 'Chaque ligne d\'achat doit avoir un article' };
     if (article.length > ARTICLE_MAX) return { error: `Nom d'article trop long (${ARTICLE_MAX} caractères max)` };
+    if (simple) {
+      const montant = nombre(l.montant);
+      if (!Number.isFinite(montant) || montant < 0 || montant > MONTANT_MAX) return { error: `Montant invalide pour « ${article} »` };
+      lignes.push({ article, montant: Math.round(montant) });
+      continue;
+    }
     const quantite = nombre(l.quantite ?? 1);
     if (!Number.isFinite(quantite) || quantite <= 0 || quantite > 100_000) return { error: `Quantité invalide pour « ${article} »` };
     const prixUnitaire = nombre(l.prixUnitaire);

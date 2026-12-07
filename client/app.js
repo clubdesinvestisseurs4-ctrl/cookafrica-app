@@ -4675,7 +4675,7 @@ async function loadDepenses() {
   }
   const detailLignes = (d) => (d.lignes?.length
     ? `<details class="dep-lignes-resume"><summary>${d.lignes.length} produit${d.lignes.length > 1 ? 's' : ''}</summary>${d.lignes.map(l =>
-      `<div>${escapeHtml(l.article)} — ${String(l.quantite).replace('.', ',')} ${escapeHtml(l.unite)} × ${fmt(l.prixUnitaire)} = <b>${fmt(l.montant)}</b></div>`).join('')}</details>`
+      `<div>${escapeHtml(l.article)} — ${l.quantite !== undefined && l.quantite !== null ? `${String(l.quantite).replace('.', ',')} ${escapeHtml(l.unite)} × ${fmt(l.prixUnitaire)} = ` : ''}<b>${fmt(l.montant)}</b></div>`).join('')}</details>`
     : '');
   tbody.innerHTML = state.depenses.map(d => `
     <tr>
@@ -4724,10 +4724,7 @@ function ligneDepenseHtml(l = {}) {
   const v = (x) => (x === undefined || x === null ? '' : escapeHtml(String(x)));
   return `<tr>
     <td><input type="text" class="dl-article" list="dep-articles-liste" maxlength="60" value="${v(l.article)}" placeholder="Ex. Tomate"></td>
-    <td><input type="text" class="dl-qte" inputmode="decimal" value="${v(l.quantite ?? 1)}"></td>
-    <td><input type="text" class="dl-unite" list="dep-unites-liste" maxlength="15" value="${v(l.unite || 'kg')}"></td>
-    <td><input type="number" class="dl-prix" min="0" step="1" inputmode="numeric" value="${v(l.prixUnitaire)}"></td>
-    <td class="n dl-montant">—</td>
+    <td><input type="number" class="dl-montant" min="0" step="1" inputmode="numeric" value="${v(l.montant)}"></td>
     <td><button type="button" class="btn btn-secondary btn-sm dl-suppr" title="Retirer"><i class="fas fa-times"></i></button></td>
   </tr>`;
 }
@@ -4742,17 +4739,14 @@ const nombreSaisi = (v) => Number(String(v || '').replace(',', '.').trim());
 function lignesDepenseSaisies() {
   return [...document.querySelectorAll('#dep-lignes tr')].map(tr => ({
     article: tr.querySelector('.dl-article').value.trim(),
-    quantite: tr.querySelector('.dl-qte').value.trim(),
-    unite: tr.querySelector('.dl-unite').value.trim(),
-    prixUnitaire: tr.querySelector('.dl-prix').value.trim(),
-  })).filter(l => l.article || l.prixUnitaire !== '');
+    montant: tr.querySelector('.dl-montant').value.trim(),
+  })).filter(l => l.article || l.montant !== '');
 }
 
 function recalculerDepense() {
   let total = 0;
   document.querySelectorAll('#dep-lignes tr').forEach(tr => {
-    const m = Math.round(nombreSaisi(tr.querySelector('.dl-qte').value) * nombreSaisi(tr.querySelector('.dl-prix').value));
-    tr.querySelector('.dl-montant').textContent = Number.isFinite(m) && m > 0 ? fmt(m) : '—';
+    const m = Math.round(nombreSaisi(tr.querySelector('.dl-montant').value));
     if (Number.isFinite(m)) total += m;
   });
   const detail = document.getElementById('dep-avec-detail').checked;
@@ -4813,7 +4807,7 @@ async function saveDepense() {
   const detail = document.getElementById('dep-avec-detail').checked;
   const lignes = detail ? lignesDepenseSaisies() : [];
   if (lignes.some(l => !l.article)) { toast('Chaque ligne doit avoir un produit (ou videz la ligne)', 'warning'); return; }
-  if (lignes.some(l => !(nombreSaisi(l.quantite) > 0) || l.prixUnitaire === '')) { toast('Indiquez la quantité et le prix de chaque produit', 'warning'); return; }
+  if (lignes.some(l => !(nombreSaisi(l.montant) > 0))) { toast('Indiquez le montant de chaque produit', 'warning'); return; }
   let libelle = document.getElementById('dep-libelle').value.trim();
   // Libellé laissé vide : « Marché / vivres — Tomate, Poisson… » pour que la liste reste lisible.
   if (!libelle) {
@@ -4862,7 +4856,7 @@ window.voirHistoriqueDepense = (id) => {
   const valeur = (k, v) => v === null || v === undefined || v === '' ? '—'
     : k === 'montant' ? fmt(v) : k === 'categorie' ? labelCategorieDepense(v)
     : k === 'modePaiement' ? labelModePaiement(v) : k === 'date' ? fmtDateOnly(v)
-    : k === 'lignes' ? (v.length ? v.map(l => `${l.article} ${l.quantite} ${l.unite} × ${l.prixUnitaire}`).join(' ; ') : '—') : v;
+    : k === 'lignes' ? (v.length ? v.map(l => l.quantite !== undefined && l.quantite !== null ? `${l.article} ${l.quantite} ${l.unite} × ${l.prixUnitaire}` : `${l.article} ${fmt(l.montant)}`).join(' ; ') : '—') : v;
   const lignes = (d.historique || []).map(h => {
     const modifs = Object.entries(h.modifies || {}).map(([k, m]) =>
       `<div style="font-size:.8rem;color:var(--gray)">${escapeHtml(champ(k))} : ${escapeHtml(String(valeur(k, m.avant)))} → <strong>${escapeHtml(String(valeur(k, m.apres)))}</strong></div>`).join('');
@@ -4881,15 +4875,6 @@ document.getElementById('dep-cats')?.addEventListener('click', (e) => {
 document.getElementById('dep-avec-detail')?.addEventListener('change', syncDetailDepense);
 document.getElementById('btn-dep-ligne')?.addEventListener('click', () => ajouterLigneDepense());
 document.getElementById('dep-lignes')?.addEventListener('input', (e) => {
-  // Produit déjà acheté : on reprend son unité et son dernier prix (modifiables).
-  if (e.target.classList.contains('dl-article')) {
-    const a = (state.depSuggestions?.articles || []).find(x => x.article.toLowerCase() === e.target.value.trim().toLowerCase());
-    const tr = e.target.closest('tr');
-    if (a && tr) {
-      tr.querySelector('.dl-unite').value = a.unite || tr.querySelector('.dl-unite').value;
-      if (!tr.querySelector('.dl-prix').value) tr.querySelector('.dl-prix').value = a.dernierPrix ?? '';
-    }
-  }
   recalculerDepense();
 });
 document.getElementById('dep-lignes')?.addEventListener('click', (e) => {
@@ -5028,16 +5013,19 @@ const RT_ONGLETS = {
       <tfoot><tr><td>Total</td><td class="n">${rtN(r.depenses.total)}</td><td></td><td class="n">${rtPct(rtPart(r.depenses.total, r.recettes.total))}</td></tr></tfoot>
       </table></div>` : rtVide('Aucune dépense saisie sur la période.'));
     const ach = r.achats;
+    const avecPrix = ach.articles.some(a => a.avecPrix);
+    const q = (a) => (a.avecPrix ? `${String(a.quantite).replace('.', ',')} ${e(a.unite)}` : '');
+    const px = (a, v) => (a.avecPrix ? rtN(v) : '');
     html += rtBloc('Achats par produit', ach.articles.length ? `
       <input type="search" id="rt-achats-filtre" placeholder="Rechercher un produit" class="rt-recherche">
       <div class="table-wrapper"><table class="data-table compact-table" id="rt-achats">
-      <thead><tr><th>Produit</th><th class="n">Quantité</th><th class="n">Total payé</th><th class="n">Prix le plus bas</th><th class="n">Prix le plus haut</th><th class="n">Dernier prix</th><th>Fournisseurs</th></tr></thead>
+      <thead><tr><th>Produit</th><th class="n">Achats</th>${avecPrix ? '<th class="n">Quantité</th>' : ''}<th class="n">Total payé</th>${avecPrix ? '<th class="n">Prix le plus bas</th><th class="n">Prix le plus haut</th><th class="n">Dernier prix</th>' : ''}<th>Fournisseurs</th></tr></thead>
       <tbody>${ach.articles.map(a => `<tr data-nom="${e(a.article.toLowerCase())}"><td>${e(a.article)}</td>
-        <td class="n">${String(a.quantite).replace('.', ',')} ${e(a.unite)}</td><td class="n">${rtN(a.montant)}</td>
-        <td class="n">${rtN(a.prixMin)}</td><td class="n">${a.prixMax !== a.prixMin ? rtN(a.prixMax) : ''}</td><td class="n">${rtN(a.dernierPrix)}</td>
+        <td class="n">${a.nbAchats}</td>${avecPrix ? `<td class="n">${q(a)}</td>` : ''}<td class="n">${rtN(a.montant)}</td>
+        ${avecPrix ? `<td class="n">${px(a, a.prixMin)}</td><td class="n">${a.avecPrix && a.prixMax !== a.prixMin ? rtN(a.prixMax) : ''}</td><td class="n">${px(a, a.dernierPrix)}</td>` : ''}
         <td class="rt-gris">${e(a.fournisseurs.join(', '))}${a.meilleurFournisseur && a.fournisseurs.length > 1 ? ` (moins cher : ${e(a.meilleurFournisseur)})` : ''}</td></tr>`).join('')}</tbody>
       </table></div>` : rtVide('Aucun achat détaillé sur la période.'),
-      'Prix par unité. Les dépenses saisies sans détail des produits n\'apparaissent pas ici.');
+      'Les dépenses saisies sans détail des produits n\'apparaissent pas ici.');
     return html;
   },
 
@@ -5126,7 +5114,9 @@ function exportRentabiliteCSV() {
   r.depenses.parCategorie.forEach(x => rows.push([labelCategorieDepense(x.categorie), GROUPE_LIBELLE[x.groupe] || x.groupe, x.nb, x.montant, x.pctDepenses ?? '', x.pctRecettes ?? '']));
   section('Achats détaillés');
   rows.push(['Produit', 'Unité', 'Achats', 'Quantité', 'Total payé', 'Prix moyen', 'Moins cher', 'Plus cher', 'Dernier prix', 'Écart %', 'Économie possible', 'Fournisseurs']);
-  r.achats.articles.forEach(a => rows.push([a.article, a.unite, a.nbAchats, a.quantite, a.montant, a.prixMoyen, a.prixMin, a.prixMax, a.dernierPrix, a.ecartPct, a.economiePossible, a.fournisseurs.join(', ')]));
+  r.achats.articles.forEach(a => rows.push(a.avecPrix
+    ? [a.article, a.unite, a.nbAchats, a.quantite, a.montant, a.prixMoyen, a.prixMin, a.prixMax, a.dernierPrix, a.ecartPct, a.economiePossible, a.fournisseurs.join(', ')]
+    : [a.article, '', a.nbAchats, '', a.montant, '', '', '', '', '', '', a.fournisseurs.join(', ')]));
   section('Jour par jour');
   rows.push(['Date', 'Nourriture', ...TYPES_BOISSON.map(labelTypeBoisson), 'Total boissons', 'Remises', 'Recettes', 'dont espèces', 'Dépenses', 'Versé en banque', 'Bordereaux']);
   r.parJour.forEach(j => rows.push([j.date, j.nourriture, ...TYPES_BOISSON.map(ty => j.parType[ty] || 0), j.boissons, j.remises, j.total, j.especes, j.depenses, j.verse, j.versements.map(v => v.reference).join(', ')]));
@@ -5183,7 +5173,7 @@ function exportRentabilitePDF() {
         ${r.depenses.parCategorie.map(x => `<tr><td>${e(labelCategorieDepense(x.categorie))}</td><td class="n">${n(x.montant)}</td><td class="n">${rtPct(x.pctDepenses)}</td><td class="n">${rtPct(x.pctRecettes)}</td></tr>`).join('') || '<tr><td colspan="4" class="vide">Aucune dépense</td></tr>'}
         <tr class="tot"><td>Total</td><td class="n">${n(r.depenses.total)}</td><td></td><td></td></tr></tbody></table>
       ${r.achats.articles.length ? `<h3>Produits qui coûtent le plus</h3><table><thead><tr><th>Produit</th><th class="n">Total</th><th class="n">Prix min–max</th><th class="n">Dernier</th></tr></thead><tbody>
-        ${r.achats.articles.slice(0, 10).map(a => `<tr><td>${e(a.article)} / ${e(a.unite)}</td><td class="n">${n(a.montant)}</td><td class="n">${n(a.prixMin)}–${n(a.prixMax)}</td><td class="n">${n(a.dernierPrix)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+        ${r.achats.articles.slice(0, 10).map(a => `<tr><td>${e(a.article)}${a.avecPrix ? ` / ${e(a.unite)}` : ''}</td><td class="n">${n(a.montant)}</td><td class="n">${a.avecPrix ? `${n(a.prixMin)}–${n(a.prixMax)}` : ''}</td><td class="n">${a.avecPrix ? n(a.dernierPrix) : ''}</td></tr>`).join('')}</tbody></table>` : ''}</div>
     </div>
     <h2>5. Jour par jour</h2>
     <table><thead><tr><th>Date</th><th class="n">Nourriture</th>${typesJour.map(ty => `<th class="n">${e(labelTypeBoisson(ty))}</th>`).join('')}<th class="n">Boissons</th><th class="n">Recettes</th><th class="n">Espèces</th><th class="n">Dépenses</th><th class="n">Versé</th><th>Bordereau</th></tr></thead><tbody>

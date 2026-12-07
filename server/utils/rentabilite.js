@@ -77,7 +77,8 @@ function analyserAchats(depenses) {
       continue;
     }
     for (const l of lignes) {
-      const unite = String(l.unite || 'pièce').toLowerCase();
+      // Ligne « produit + montant » (sans quantité) : unité vide, exclue des comparaisons de prix.
+      const unite = l.quantite === undefined || l.quantite === null ? '' : String(l.unite || 'pièce').toLowerCase();
       const cle = `${cleArticle(l.article)}|${cleArticle(unite)}`;
       if (!groupes.has(cle)) {
         groupes.set(cle, { article: l.article, unite, achats: [], fournisseurs: new Set(), categories: new Set() });
@@ -97,12 +98,13 @@ function analyserAchats(depenses) {
     const prixPayes = achats.filter(a => a.quantite > 0).map(a => a.prixUnitaire);
     const prixMin = prixPayes.length ? Math.min(...prixPayes) : 0;
     const prixMax = prixPayes.length ? Math.max(...prixPayes) : 0;
-    const dernier = achats[achats.length - 1];
+    const dernier = achats.filter(a => a.quantite > 0).pop();
     // Fournisseur au meilleur prix (s'il est connu) : utile pour savoir à qui s'adresser.
     const meilleur = achats.filter(a => a.prixUnitaire === prixMin && a.fournisseur).pop();
     return {
       article: g.article,
       unite: g.unite,
+      avecPrix: prixPayes.length > 0, // false : saisi en « produit + montant » seulement
       nbAchats: achats.length,
       quantite,
       montant,

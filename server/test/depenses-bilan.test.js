@@ -100,3 +100,13 @@ test('bilan : une facture de réservation (mariage, traiteur…) compte "sur pla
   assert.strictEqual(b.parMode['sur-place'].ca, 150000);
   assert.strictEqual(b.parMode['non-classe'].commandes, 0);
 });
+
+test('dépense : détail simple « produit + montant », le total est la somme', () => {
+  const { data, error } = validateDepense({ ...VALIDE, montant: '', lignes: [
+    { article: 'Tomate', montant: '3500' }, { article: ' Poisson ', montant: 12000 }, { article: '', montant: '' },
+  ] });
+  assert.strictEqual(error, undefined);
+  assert.deepStrictEqual(data.lignes, [{ article: 'Tomate', montant: 3500 }, { article: 'Poisson', montant: 12000 }]);
+  assert.strictEqual(data.montant, 15500);
+  assert.match(validateDepense({ ...VALIDE, lignes: [{ article: 'Oignon', montant: 'abc' }] }).error, /Montant invalide/);
+});
