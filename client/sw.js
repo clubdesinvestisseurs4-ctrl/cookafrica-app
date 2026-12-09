@@ -41,7 +41,7 @@
 // v3.10.0 : le tri par montant (v3.9.0) ne correspondait pas à ce qui était attendu —
 // tri désormais par numéro de facture croissant (FACT-0001, 0002…).
 // v3.11.0 : tri inversé — numéro de facture décroissant (les plus récentes d'abord).
-const SW_VERSION = 'cookafrica-v3.28.1'; // v3.28.1 : rapports sans remarques, reste à verser depuis le premier versement saisi ; v3.28.0 : Rentabilité, coût par élément (dépenses + fournitures) ; v3.27.5 : tableau de bord rendu à la caissière ; v3.27.4 : détail des dépenses en « produit + montant » ; v3.27.3 : caissière limitée à Commandes, Facturation, Commandes en ligne ; v3.27.2 : bouton « Prix d'achat » sur la page Stock boissons (sans créer d'entrée de stock) ; v3.27.1 : formulaire de dépense d'origine rétabli ; v3.27.0 : écrans Rentabilité / Dépenses / Versements simplifiés, versement = toutes les espèces des jours couverts
+const SW_VERSION = 'cookafrica-v3.29.0'; // v3.29.0 : sauces du jour (planning lundi-vendredi, plats d'un autre jour masqués et refusés) ; v3.28.1 : rapports sans remarques, reste à verser depuis le premier versement saisi ; v3.28.0 : Rentabilité, coût par élément (dépenses + fournitures) ; v3.27.5 : tableau de bord rendu à la caissière ; v3.27.4 : détail des dépenses en « produit + montant » ; v3.27.3 : caissière limitée à Commandes, Facturation, Commandes en ligne ; v3.27.2 : bouton « Prix d'achat » sur la page Stock boissons (sans créer d'entrée de stock) ; v3.27.1 : formulaire de dépense d'origine rétabli ; v3.27.0 : écrans Rentabilité / Dépenses / Versements simplifiés, versement = toutes les espèces des jours couverts
 const SHELL_CACHE = `cookafrica-shell-${SW_VERSION}`;
 
 // App shell : ce qui ne change pas à chaque commande, précaché pour un premier

@@ -11,6 +11,7 @@ const { getNextNumero, decrementStocksForItems, determineModeConsommation } = re
 const { resolvePublicItems, resolvePublicContact } = require('../utils/publicCommande');
 const { formatMontant } = require('../utils/currency');
 const { menuEnCache } = require('../utils/listes');
+const { verifierJour, jourDe } = require('../utils/joursMenu');
 
 const router = express.Router();
 
@@ -61,6 +62,9 @@ router.post('/commandes', orderLimiter, async (req, res) => {
     const menuDocs = await fetchMenuDisponible();
     const resolved = resolvePublicItems(items, menuDocs);
     if (resolved.error) return res.status(400).json({ error: resolved.error });
+    // Sauces du jour : un plat réservé à d'autres jours est refusé (page restée ouverte la veille…).
+    const horsJour = verifierJour(resolved.items, menuDocs, jourDe());
+    if (horsJour) return res.status(400).json({ error: horsJour });
 
     const resolvedContact = resolvePublicContact({ prenom, nom, telephone, localisation, repere, note });
     if (resolvedContact.error) return res.status(400).json({ error: resolvedContact.error });

@@ -1616,8 +1616,16 @@ function addToPanier(id, nom, prix, categorie) {
 
 // Construit la liste de résultats dans un dropdown de recherche donné.
 // onSelect(id, nom, prix, categorie) est appelé au clic sur un article.
-function renderMenuSearchDropdown(query, dropdown, onSelect) {
-  const menuDispo = state.menu.filter(m => m.disponible);
+// Sauces du jour (2026-12-09) : même règle que le serveur (utils/joursMenu.js#servi).
+const JOURS_SEMAINE = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const jourDeDate = (iso) => JOURS_SEMAINE[new Date(`${iso}T12:00:00Z`).getUTCDay()];
+function serviLe(m, jour) {
+  if (!jour || (m.categorie || '').toLowerCase().includes('accompagnement')) return true;
+  return !m.joursDisponibles?.length || m.joursDisponibles.includes(jour);
+}
+
+function renderMenuSearchDropdown(query, dropdown, onSelect, jour = null) {
+  const menuDispo = state.menu.filter(m => m.disponible && serviLe(m, jour));
   const q = query.toLowerCase();
   const filtered  = q ? menuDispo.filter(m => m.nom.toLowerCase().includes(q)) : menuDispo;
 
@@ -1664,7 +1672,8 @@ function renderMenuSearchDropdown(query, dropdown, onSelect) {
 // qu'une fois au moins 2 lettres tapées. Ouverte d'office sur tout le menu, elle recouvrait
 // les lignes déjà présentes et un appui destiné au prix d'une ligne ajoutait l'article
 // caché dessous (FACT-1224 du 2026-11-18 : un vin remplacé par une sauce).
-function setupMenuSearchPicker(wrapperId, inputId, clearId, dropdownId, onSelect, { ouvrirAuFocus = true } = {}) {
+// `jour()` : jour de la semaine dont on montre les plats (null = tout le menu).
+function setupMenuSearchPicker(wrapperId, inputId, clearId, dropdownId, onSelect, { ouvrirAuFocus = true, jour = () => null } = {}) {
   const input    = document.getElementById(inputId);
   const clearBtn = document.getElementById(clearId);
   const dropdown = document.getElementById(dropdownId);
@@ -1678,7 +1687,7 @@ function setupMenuSearchPicker(wrapperId, inputId, clearId, dropdownId, onSelect
 
   function doRender(query) {
     if (!ouvrirAuFocus && query.length < 2) { dropdown.style.display = 'none'; return; }
-    renderMenuSearchDropdown(query, dropdown, handleSelect);
+    renderMenuSearchDropdown(query, dropdown, handleSelect, jour());
   }
 
   input.addEventListener('input', () => {
@@ -2747,6 +2756,9 @@ function renderMenu(menu) {
       <div class="menu-card-cat">${m.categorie}${m.categorie === 'Boissons' && m.typeBoisson ? ` · ${escapeHtml(labelTypeBoisson(m.typeBoisson))}` : ''}</div>
       <div class="menu-card-nom">${m.nom}</div>
       <div class="menu-card-desc">${m.description || ''}</div>
+      ${m.joursDisponibles?.length && m.joursDisponibles.length < 7 && !(m.categorie || '').toLowerCase().includes('accompagnement')
+        ? `<div class="menu-card-desc"><i class="fas fa-calendar-day"></i> ${['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche']
+            .filter(j => m.joursDisponibles.includes(j)).map(j => j.charAt(0).toUpperCase() + j.slice(1, 3)).join(' · ')}</div>` : ''}
       <div class="menu-card-footer">
         <div class="menu-card-prix">${fmt(m.prix)}</div>
         <div style="display:flex;gap:6px;align-items:center">
@@ -6301,7 +6313,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // ── Recherche d'article : panier (nouvelle commande) + modification commande ──
-  panierPicker  = setupMenuSearchPicker('menu-search-wrapper', 'cmd-menu-search', 'cmd-menu-clear', 'menu-search-dropdown', addToPanier);
+  panierPicker  = setupMenuSearchPicker('menu-search-wrapper', 'cmd-menu-search', 'cmd-menu-clear', 'menu-search-dropdown', addToPanier,
+    { jour: () => jourDeDate(document.getElementById('cmd-date-input')?.value || new Date().toISOString().slice(0, 10)) });
   editcmdPicker = setupMenuSearchPicker('editcmd-search-wrapper', 'editcmd-menu-search', 'editcmd-menu-clear', 'editcmd-menu-dropdown', addToEditCommande, { ouvrirAuFocus: false });
 
   document.getElementById('btn-save-commande').addEventListener('click', saveCommande);

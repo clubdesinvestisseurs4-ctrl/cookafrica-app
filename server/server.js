@@ -146,6 +146,10 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`✅  Cook Africa API démarrée sur le port ${PORT}`);
     console.log(`📌  Health check : http://localhost:${PORT}/health`);
+    // Sauces du jour : planning du lundi au vendredi appliqué une seule fois au menu.
+    require('./utils/planningMenu').appliquerPlanningMenu()
+      .then((r) => { if (r) console.log(`📅  Planning menu : ${r.modifs.length} plat(s) mis à jour, créés : ${r.crees.join(', ') || 'aucun'}`); })
+      .catch((err) => console.error('Planning menu :', err.message));
   });
 }
 

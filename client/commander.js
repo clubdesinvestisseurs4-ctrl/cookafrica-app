@@ -50,9 +50,9 @@ const ORDER_TTL_MS = 6 * 60 * 60 * 1000; // une commande suivie reste affichée 
 const POLL_MS = 8000;
 const POLL_MAX_MS = 45 * 60 * 1000; // arrête le suivi automatique après 45 min d'inactivité
 
-// Onglet épinglé : le filtrage par jour (joursDisponibles) ne s'applique QUE dans cet
-// onglet. "Toutes" et les onglets de catégorie (Sauce, Buffet, Boissons…) affichent tout
-// le catalogue, sans tenir compte du jour.
+// Onglet épinglé : plats et accompagnements du jour. Depuis le 2026-12-09, les sauces
+// réservées à d'autres jours sont retirées du menu chargé (servieAujourdhui) : elles
+// n'apparaissent dans aucun onglet ni dans la recherche.
 const PLAT_DU_JOUR = 'Plat du jour';
 
 const state = {
@@ -78,18 +78,19 @@ const PLAT_DU_JOUR_CATEGORIES = ['plats', 'sauce', 'accompagnement'];
 // jour" — c'est le cas de tous les plats existants tant que l'admin n'a rien restreint. Les
 // accompagnements y figurent toujours, quel que soit leur jour configuré : ce sont les à-côtés
 // du plat vedette du jour (riz, alloco…), pas des plats à restreindre par jour eux-mêmes.
+function servieAujourdhui(m) {
+  if ((m.categorie || '').toLowerCase().includes('accompagnement')) return true;
+  return !m.joursDisponibles?.length || m.joursDisponibles.includes(todayKey());
+}
+
 function menuDuJour() {
-  const today = todayKey();
   return state.menu.filter((m) => {
     const cat = (m.categorie || '').toLowerCase();
-    if (!PLAT_DU_JOUR_CATEGORIES.some((c) => cat.includes(c))) return false;
-    if (cat.includes('accompagnement')) return true;
-    return !m.joursDisponibles?.length || m.joursDisponibles.includes(today);
+    return PLAT_DU_JOUR_CATEGORIES.some((c) => cat.includes(c)) && servieAujourdhui(m);
   });
 }
 
-// Recherche libre demandée par le client : cherche dans TOUT le catalogue, sans tenir
-// compte du jour ni de l'onglet actif, pour retrouver n'importe quel plat.
+// Recherche libre : tout le menu du jour, quel que soit l'onglet actif.
 function rechercheDansMenu() {
   const q = state.recherche.trim().toLowerCase();
   if (!q) return state.menu;
@@ -217,7 +218,9 @@ async function loadMenu(onLoadingScreen) {
     }
     const res = await apiCall('/api/public/menu');
     if (Array.isArray(res)) {
-      state.menu = res;
+      // Sauces du jour : un plat réservé à d'autres jours n'apparaît nulle part aujourd'hui
+      // (onglets, recherche). Le serveur refuse aussi la commande.
+      state.menu = res.filter(servieAujourdhui);
       return true;
     }
   }

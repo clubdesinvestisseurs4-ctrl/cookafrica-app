@@ -12,7 +12,8 @@ const {
 } = require('../utils/commandes');
 const { ROLES_MODE } = require('../utils/commandeUpdate');
 const { createFactureFromCommande } = require('../utils/factures');
-const { listeParPeriode, LISTE_TTL, avecCategoriesDuMenu } = require('../utils/listes');
+const { listeParPeriode, LISTE_TTL, avecCategoriesDuMenu, menuEnCache } = require('../utils/listes');
+const { verifierJour, jourDe } = require('../utils/joursMenu');
 const { formatMontant } = require('../utils/currency');
 
 const router = express.Router();
@@ -91,6 +92,9 @@ router.post('/', authenticateToken, requireRole('admin', 'serveur', 'caissiere',
     const now = new Date();
     const resolvedDate = resolveCommandeDate(date, req.user.role, now);
     if (resolvedDate.error) return res.status(400).json({ error: resolvedDate.error });
+    // Sauces du jour : vérifiées pour le jour de la commande (antidatée comprise).
+    const horsJour = verifierJour(items, await menuEnCache(), jourDe(resolvedDate.date));
+    if (horsJour) return res.status(400).json({ error: horsJour });
 
     const mappedItems = await avecCategoriesDuMenu(items.map(i => ({
       menuItemId: i.menuItemId || '',
