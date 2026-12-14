@@ -422,7 +422,7 @@ async function apiEcriture(path, opts = {}) {
     const res = await fetch(API + path, { ...opts, headers });
     if (res.status === 401) { logout(); return null; }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) return { error: data.error === 'wifi_restricted' ? t('common.error') : (data.error || t('common.error')) };
+    if (!res.ok) return { ...data, error: data.error === 'wifi_restricted' ? t('common.error') : (data.error || t('common.error')) };
     return data;
   } catch {
     return api(path, opts);
@@ -2106,15 +2106,44 @@ function addToEditFacture(id, nom, prix, categorie) {
   renderEditFactureItems();
 }
 
-// Repère les articles dont le prix saisi est en dessous du tarif catalogue
-// (menu) — ceux-là nécessitent le code admin (voir carte "Code de baisse de
-// prix" dans Utilisateurs).
-function findDiscountedItems(items) {
+// Repère les articles dont le prix saisi est en dessous du tarif catalogue (menu) et plus bas
+// qu'avant sur la facture (`origine`) — ceux-là nécessitent le code admin (carte « Code de
+// baisse de prix » dans Utilisateurs). Même règle que le serveur (utils/discountPin.js).
+// Monter un prix reste libre ; l'admin n'a pas de code à saisir.
+function findDiscountedItems(items, origine = []) {
+  if (state.user?.role === 'admin') return [];
   return items.filter(i => {
     if (!i.menuItemId) return false;
     const menuItem = state.menu.find(m => m.id === i.menuItemId);
-    return menuItem && Number(i.prix) < Number(menuItem.prix);
+    if (!menuItem || !(Number(i.prix) < Number(menuItem.prix))) return false;
+    const avant = origine.filter(o => o.menuItemId === i.menuItemId).map(o => Number(o.prix));
+    return !avant.length || Number(i.prix) < Math.min(...avant);
   });
+}
+
+// Envoie les articles d'une facture (modification ou paiement). Si un prix est baissé, demande
+// le code d'abord ; si le serveur en repère une que l'écran n'a pas vue (menu changé entre-temps,
+// code expiré), il redemande une fois. Retourne la réponse, ou { annule: true }.
+async function envoyerArticlesFacture(path, method, body, origine) {
+  let baisses = findDiscountedItems(body.items || [], origine);
+  for (let essai = 0; essai < 2; essai++) {
+    if (baisses.length) {
+      const code = await askDiscountPin(baisses);
+      if (code === null) return { annule: true };
+      body.discountPin = code;
+    }
+    showLoader();
+    let res;
+    try {
+      res = await apiEcriture(path, { method, body: JSON.stringify(body) });
+    } finally {
+      hideLoader();
+    }
+    if (body.discountPin) trackDiscountOtp(body.discountPin, res);
+    if (!res?.requiresDiscountPin || essai === 1) return res;
+    state.discountOtp = null;
+    baisses = (res.articles || []).map(nom => ({ nom }));
+  }
 }
 
 // Retourne le code à envoyer au serveur, ou null si la caissière annule —
@@ -2147,7 +2176,8 @@ async function saveEditFacture() {
   if (state.editFactureItems.length === 0) { toast(t('facturation.min_1_article'), 'warning'); return; }
   const factureId = document.getElementById('editfact-facture-id').value;
 
-  // Changer un prix ne demande rien ; retirer ou ajouter un article, si : la caissière voit
+  // Monter un prix ne demande rien, le baisser demande le code (envoyerArticlesFacture) ;
+  // retirer ou ajouter un article demande une confirmation : la caissière voit
   // noir sur blanc ce qui part et ce qui arrive avant d'enregistrer.
   const cle = i => i.menuItemId || i.nom;
   const origine = state.editFactureOrigine || [];
@@ -2167,13 +2197,9 @@ async function saveEditFacture() {
     if (!ok) return;
   }
 
-  showLoader();
-  const res = await api(`/api/factures/${factureId}/edit-items`, {
-    method: 'POST',
-    body: JSON.stringify({ items: state.editFactureItems }),
-  });
-  hideLoader();
-
+  const res = await envoyerArticlesFacture(`/api/factures/${factureId}/edit-items`, 'POST',
+    { items: state.editFactureItems }, state.editFactureOrigine || []);
+  if (res?.annule || res?.queued) return;
   if (!res?.id) { toast(res?.error || t('commandes.modif_erreur'), 'error'); return; }
   toast(t('facturation.modifiee'), 'success');
   closeModal('edit-facture');
@@ -2251,6 +2277,7 @@ async function togglePayFacturePrices() {
   if (!f) return;
 
   state.payFactureItems = (f.items || []).map(i => ({ ...i }));
+  state.payFactureOrigine = (f.items || []).map(i => ({ ...i }));
   renderPayFacturePrices();
   panel.style.display = 'block';
   saveBtn.style.display = 'inline-block';
@@ -2263,16 +2290,13 @@ async function savePayFacturePrices() {
   if (!state.payFactureItems || state.payFactureItems.length === 0) return;
   const id = document.getElementById('pay-facture-id').value;
 
-  showLoader();
-  const res = await api(`/api/factures/${id}/edit-items`, {
-    method: 'POST',
-    body: JSON.stringify({ items: state.payFactureItems }),
-  });
-  hideLoader();
-
+  const res = await envoyerArticlesFacture(`/api/factures/${id}/edit-items`, 'POST',
+    { items: state.payFactureItems }, state.payFactureOrigine || []);
+  if (res?.annule || res?.queued) return;
   if (!res?.id) { toast(res?.error || t('facturation.enregistrement_prix_erreur'), 'error'); return; }
 
   state.factures = state.factures.filter(f => f.id !== id).concat(res);
+  state.payFactureOrigine = (res.items || []).map(i => ({ ...i })); // prix désormais autorisés
   document.getElementById('pay-facture-info').textContent = t('facturation.reste_a_payer_info', { montant: fmt(res.reste) });
   toast(t('facturation.prix_enregistre'), 'success');
 }
@@ -2316,12 +2340,8 @@ async function confirmPayFacture() {
     body.items = state.payFactureItems;
   }
 
-  showLoader();
-  const res = await api(`/api/factures/${id}/pay`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
-  hideLoader();
+  const res = await envoyerArticlesFacture(`/api/factures/${id}/pay`, 'PUT', body, state.payFactureOrigine || []);
+  if (res?.annule || res?.queued) { if (res?.queued) closeModal('pay-facture'); return; }
   if (res?.statut === 'payee') {
     toast(t('facturation.paiement_enregistre'), 'success');
     closeModal('pay-facture');

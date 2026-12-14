@@ -9,6 +9,18 @@ const { formatMontant } = require('../utils/currency');
 const { modeApresFacture, supplementApresFacture, stocksDuJour } = require('../utils/commandes');
 const { listeParPeriode, LISTE_TTL, avecCategoriesDuMenu } = require('../utils/listes');
 const { modeDeFacture, estSupplement } = require('../utils/bilan');
+const { controlerBaisses } = require('../utils/discountPin');
+
+// Baisse de prix acceptée avec le code : l'admin est prévenu (cloche), article par article.
+function signalerBaisses(baisses, facture, user) {
+  if (!baisses.length) return;
+  pushNotification({
+    type: 'warning', icon: 'tag',
+    titre: `Prix baissé avec le code — ${facture.numero}`,
+    message: `${baisses.map(b => `${b.nom} : ${formatMontant(b.tarif)} → ${formatMontant(b.prix)}`).join(', ')} (par ${user.nom || user.username})`,
+    createdBy: user.username,
+  });
+}
 
 const router = express.Router();
 
@@ -182,11 +194,11 @@ router.post('/', authenticateToken, requireRole('admin', 'caissiere', 'caissier-
 });
 
 // PUT /api/factures/:id/pay — enregistrer le paiement
-// La caissière (ou l'admin) peut ajuster librement le prix de chaque article, y compris
-// sous le tarif catalogue (menu) — pas de code admin requis (décision du 2026-09-23).
+// La caissière peut monter un prix librement ; le baisser sous le tarif du menu demande le
+// code admin (discountPin, voir utils/discountPin.js — remis le 2026-12-14). L'admin est libre.
 router.put('/:id/pay', authenticateToken, requireRole('admin', 'caissiere', 'caissier-en-ligne'), async (req, res) => {
   try {
-    const { modePaiement, items } = req.body;
+    const { modePaiement, items, discountPin } = req.body;
     const docRef = db.collection('factures').doc(req.params.id);
     const doc = await docRef.get();
     if (!doc.exists) return res.status(404).json({ error: 'Facture introuvable' });
@@ -204,6 +216,7 @@ router.put('/:id/pay', authenticateToken, requireRole('admin', 'caissiere', 'cai
     };
 
     let finalItems = facture.items || [];
+    let controle = { baisses: [] };
 
     if (Array.isArray(items) && items.length > 0) {
       const mappedItems = await avecCategoriesDuMenu(items.map(i => ({
@@ -214,6 +227,9 @@ router.put('/:id/pay', authenticateToken, requireRole('admin', 'caissiere', 'cai
         sousTotal: Number(i.prix) * Number(i.quantite),
         categorie: i.categorie || '',
       })));
+
+      controle = await controlerBaisses({ user: req.user, items: mappedItems, avant: facture.items, discountPin });
+      if (controle.refus) return res.status(403).json(controle.refus);
 
       finalItems = mappedItems;
       update.items = mappedItems;
@@ -264,19 +280,23 @@ router.put('/:id/pay', authenticateToken, requireRole('admin', 'caissiere', 'cai
       message: `${facture.numero} – ${formatMontant(finalTotal)} encaissés`,
       createdBy: req.user.username,
     });
+    signalerBaisses(controle.baisses, facture, req.user);
 
-    res.json({ id: req.params.id, ...facture, ...update, items: finalItems, total: finalTotal });
+    res.json({
+      id: req.params.id, ...facture, ...update, items: finalItems, total: finalTotal,
+      ...(controle.validUntil ? { discountValidUntil: controle.validUntil } : {}),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// POST /api/factures/:id/edit-items — caissière (ou admin) : modifie librement les articles
-// d'une facture non encore payée (prix, quantités, ajout/suppression), y compris sous le
-// tarif catalogue — pas de code admin requis (décision du 2026-09-23).
+// POST /api/factures/:id/edit-items — caissière (ou admin) : modifie les articles d'une
+// facture non encore payée (prix, quantités, ajout/suppression). Baisser un prix sous le
+// tarif du menu demande le code admin, comme à l'encaissement (voir /pay).
 router.post('/:id/edit-items', authenticateToken, requireRole('admin', 'caissiere', 'caissier-en-ligne'), async (req, res) => {
   try {
-    const { items } = req.body;
+    const { items, discountPin } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'La facture doit contenir au moins un article' });
     }
@@ -298,6 +318,9 @@ router.post('/:id/edit-items', authenticateToken, requireRole('admin', 'caissier
       sousTotal: Number(i.prix) * Number(i.quantite),
       categorie: i.categorie || '',
     })));
+
+    const controle = await controlerBaisses({ user: req.user, items: mappedItems, avant: facture.items, discountPin });
+    if (controle.refus) return res.status(403).json(controle.refus);
 
     const total = mappedItems.reduce((s, i) => s + i.sousTotal, 0);
     const now = new Date();
@@ -335,8 +358,12 @@ router.post('/:id/edit-items', authenticateToken, requireRole('admin', 'caissier
       message: `${facture.numero} — nouveau total : ${formatMontant(total)}`,
       createdBy: req.user.username,
     });
+    signalerBaisses(controle.baisses, facture, req.user);
 
-    res.json({ id: req.params.id, ...facture, ...update });
+    res.json({
+      id: req.params.id, ...facture, ...update,
+      ...(controle.validUntil ? { discountValidUntil: controle.validUntil } : {}),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
