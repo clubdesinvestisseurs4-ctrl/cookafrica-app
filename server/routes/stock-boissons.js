@@ -10,6 +10,7 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 const cache = require('../utils/cache');
 const { menuEnCache } = require('../utils/listes');
 const { validerMouvement, calculerEtat } = require('../utils/stockBoissons');
+const { lireVersionne, marquerModifie } = require('../utils/cacheVersionne');
 
 const router = express.Router();
 router.use(authenticateToken, requireRole('admin'));
@@ -20,8 +21,10 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const boissonsDuMenu = async () => (await menuEnCache()).filter(m => m.categorie === 'Boissons');
 
-// Tous les mouvements (le stock se calcule depuis le premier) — une seule lecture, en cache.
-const tousMouvements = () => cache.remember('stock-boissons:mouvements', 5 * 60_000, async () => {
+// Tous les mouvements (le stock se calcule depuis le premier) — en cache, rechargés dès qu'une
+// saisie a été faite sur n'importe quel serveur (voir utils/cacheVersionne.js).
+const VERSION = 'stock-boissons';
+const tousMouvements = () => lireVersionne(VERSION, async () => {
   const snap = await db.collection(COLL).get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
@@ -85,7 +88,7 @@ router.post('/mouvements', async (req, res) => {
       createdBy: req.user.username, createdByNom: req.user.nom || req.user.username, createdAt: new Date().toISOString(),
     };
     const ref = await db.collection(COLL).add(doc);
-    cache.del('stock-boissons:mouvements');
+    await marquerModifie(VERSION);
     cache.delPrefix('rentabilite:');
     if (doc.sens === 'entree') await reporterPrixAchat(doc.lignes, doc.date, boissons);
     res.status(201).json({ id: ref.id, ...doc });
@@ -98,7 +101,7 @@ router.put('/mouvements/:id', async (req, res) => {
   try {
     const ref = db.collection(COLL).doc(req.params.id);
     const snap = await ref.get();
-    if (!snap.exists || snap.data().supprime) return res.status(404).json({ error: 'Mouvement introuvable' });
+    if (!snap.exists || snap.data().supprime) return res.status(404).json({ error: 'Cette saisie a été supprimée entre-temps : rechargez la page' });
     const boissons = new Map((await boissonsDuMenu()).map(b => [b.id, b]));
     const { data, error } = validerMouvement(req.body, boissons, today());
     if (error) return res.status(400).json({ error });
@@ -112,7 +115,7 @@ router.put('/mouvements/:id', async (req, res) => {
       versionsPrecedentes: FieldValue.arrayUnion(ancienne),
     };
     await ref.update(maj);
-    cache.del('stock-boissons:mouvements');
+    await marquerModifie(VERSION);
     cache.delPrefix('rentabilite:');
     if (data.sens === 'entree') await reporterPrixAchat(data.lignes, data.date, boissons);
     res.json({ id: ref.id, ...avant, ...data, modifieAt: maj.modifieAt });
@@ -125,9 +128,15 @@ router.delete('/mouvements/:id', async (req, res) => {
   try {
     const ref = db.collection(COLL).doc(req.params.id);
     const snap = await ref.get();
-    if (!snap.exists || snap.data().supprime) return res.status(404).json({ error: 'Mouvement introuvable' });
+    if (!snap.exists) return res.status(404).json({ error: 'Mouvement introuvable' });
+    // Déjà supprimée (double clic, écran pas encore à jour) : ce n'est pas une erreur.
+    if (snap.data().supprime) {
+      await marquerModifie(VERSION);
+      return res.json({ message: 'Saisie déjà supprimée' });
+    }
     await ref.update({ supprime: true, supprimeBy: req.user.username, supprimeAt: new Date().toISOString() });
-    cache.del('stock-boissons:mouvements');
+    await marquerModifie(VERSION);
+    cache.delPrefix('rentabilite:');
     res.json({ message: 'Mouvement supprimé' });
   } catch (err) {
     res.status(500).json({ error: err.message });

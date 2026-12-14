@@ -14,7 +14,7 @@
 const express = require('express');
 const { db, FieldValue } = require('../firebase-admin');
 const { authenticateToken, requireRole } = require('../middleware/auth');
-const cache = require('../utils/cache');
+const { lireVersionne, marquerModifie } = require('../utils/cacheVersionne');
 const eventBus = require('../utils/eventBus');
 const { pushNotification } = require('../utils/notifications');
 const {
@@ -26,16 +26,17 @@ router.use(authenticateToken, requireRole('admin', 'caissiere'));
 
 const ARTICLES = 'fournitures_articles';
 const MOUVEMENTS = 'fournitures_mouvements';
-const CLE_ARTICLES = 'fournitures:articles';
-const CLE_MOUVEMENTS = 'fournitures:mouvements';
+// Numéros de version partagés par tous les serveurs (voir utils/cacheVersionne.js).
+const V_ARTICLES = 'fournitures-articles';
+const V_MOUVEMENTS = 'fournitures-mouvements';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const today = () => new Date().toISOString().slice(0, 10);
 
-const tousArticles = () => cache.remember(CLE_ARTICLES, 10 * 60_000, async () => {
+const tousArticles = () => lireVersionne(V_ARTICLES, async () => {
   const snap = await db.collection(ARTICLES).get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
-const tousMouvements = () => cache.remember(CLE_MOUVEMENTS, 5 * 60_000, async () => {
+const tousMouvements = () => lireVersionne(V_MOUVEMENTS, async () => {
   const snap = await db.collection(MOUVEMENTS).get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
@@ -100,7 +101,7 @@ router.post('/articles', requireRole('admin'), async (req, res) => {
     if (nomPris(await tousArticles(), data.nom)) return res.status(409).json({ error: `${data.nom} existe déjà` });
     const doc = { ...data, actif: true, createdBy: req.user.username, createdAt: new Date().toISOString() };
     const ref = await db.collection(ARTICLES).add(doc);
-    cache.del(CLE_ARTICLES);
+    await marquerModifie(V_ARTICLES);
     eventBus.emit('fournitures');
     res.status(201).json({ id: ref.id, ...doc });
   } catch (err) {
@@ -117,7 +118,7 @@ router.post('/articles/courants', requireRole('admin'), async (req, res) => {
     const batch = db.batch();
     nouveaux.forEach(a => batch.set(db.collection(ARTICLES).doc(), { ...a, actif: true, createdBy: req.user.username, createdAt: now }));
     if (nouveaux.length) await batch.commit();
-    cache.del(CLE_ARTICLES);
+    await marquerModifie(V_ARTICLES);
     eventBus.emit('fournitures');
     res.status(201).json({ ajoutes: nouveaux.length });
   } catch (err) {
@@ -141,7 +142,7 @@ router.put('/articles/:id', requireRole('admin'), async (req, res) => {
     }
     const avant = await etatDuJour();
     await ref.update({ ...maj, modifieBy: req.user.username, modifieAt: new Date().toISOString() });
-    cache.del(CLE_ARTICLES);
+    await marquerModifie(V_ARTICLES);
     // Un seuil relevé peut faire passer un article en alerte.
     const alertes = await signalerBascules(avant, req.user.username);
     res.json({ id: ref.id, ...snap.data(), ...maj, alertes });
@@ -203,7 +204,7 @@ router.post('/mouvements', async (req, res) => {
       createdBy: req.user.username, createdByNom: req.user.nom || req.user.username, createdAt: new Date().toISOString(),
     };
     const ref = await db.collection(MOUVEMENTS).add(doc);
-    cache.del(CLE_MOUVEMENTS);
+    await marquerModifie(V_MOUVEMENTS);
     const alertes = await signalerBascules(avant, req.user.username);
     res.status(201).json({ id: ref.id, ...doc, alertes });
   } catch (err) {
@@ -233,7 +234,7 @@ router.put('/mouvements/:id', async (req, res) => {
       versionsPrecedentes: FieldValue.arrayUnion(ancienne),
     };
     await ref.update(maj);
-    cache.del(CLE_MOUVEMENTS);
+    await marquerModifie(V_MOUVEMENTS);
     const alertes = await signalerBascules(avant, req.user.username);
     res.json({ id: ref.id, ...avantDoc, ...data, modifieAt: maj.modifieAt, alertes });
   } catch (err) {
@@ -245,10 +246,15 @@ router.delete('/mouvements/:id', async (req, res) => {
   try {
     const ref = db.collection(MOUVEMENTS).doc(req.params.id);
     const snap = await ref.get();
-    if (!snap.exists || snap.data().supprime) return res.status(404).json({ error: 'Saisie introuvable' });
+    if (!snap.exists) return res.status(404).json({ error: 'Saisie introuvable' });
+    // Déjà supprimée (double clic, écran pas encore à jour) : ce n'est pas une erreur.
+    if (snap.data().supprime) {
+      await marquerModifie(V_MOUVEMENTS);
+      return res.json({ message: 'Saisie déjà supprimée' });
+    }
     const avant = await etatDuJour();
     await ref.update({ supprime: true, supprimeBy: req.user.username, supprimeAt: new Date().toISOString() });
-    cache.del(CLE_MOUVEMENTS);
+    await marquerModifie(V_MOUVEMENTS);
     await signalerBascules(avant, req.user.username);
     res.json({ message: 'Saisie supprimée' });
   } catch (err) {

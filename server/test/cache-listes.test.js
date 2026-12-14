@@ -23,6 +23,20 @@ test('remember : un échec n\'est pas mis en cache', async () => {
   assert.deepStrictEqual(await cache.remember('t:echec', 1000, async () => 'ok'), 'ok');
 });
 
+test('remember : une lecture partie avant une écriture ne remplit pas le cache', async () => {
+  let valeur = 'ancien';
+  let lancer;
+  const enCours = cache.remember('t:course', 60_000, () => { const lu = valeur; return new Promise(r => { lancer = () => r(lu); }); });
+  valeur = 'nouveau';
+  cache.del('t:course'); // l'écriture arrive pendant la lecture
+  // Une demande arrivée après l'écriture ne rejoint pas l'ancienne lecture.
+  const apres = cache.remember('t:course', 60_000, async () => valeur);
+  lancer();
+  assert.strictEqual(await enCours, 'ancien');
+  assert.strictEqual(await apres, 'nouveau');
+  assert.strictEqual(await cache.remember('t:course', 60_000, async () => 'relu'), 'nouveau');
+});
+
 test('patchDoc : création, modification, changement de jour, suppression', () => {
   cache.set('commandes:list:2026-11-04', [{ id: 'a', date: '2026-11-04', statut: 'en-attente' }], 60_000);
   cache.set('commandes:list:2026-11-01:2026-11-30', [{ id: 'a', date: '2026-11-04', statut: 'en-attente' }], 60_000);

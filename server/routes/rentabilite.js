@@ -11,6 +11,7 @@ const { computeRentabilite } = require('../utils/rentabilite');
 const { calculerEtat } = require('../utils/stockBoissons');
 const { calculerEtat: etatFournitures } = require('../utils/fournitures');
 const { validerPrixAchat } = require('./menu');
+const { lireVersionne } = require('../utils/cacheVersionne');
 
 const router = express.Router();
 router.use(authenticateToken, requireRole('admin'));
@@ -28,18 +29,19 @@ const decaler = (date, jours) => {
 };
 const nbJours = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000) + 1;
 
-// Même clé et même chargement que routes/stock-boissons.js : partagé, invalidé par ses écritures.
-const mouvementsBoissons = () => cache.remember('stock-boissons:mouvements', 5 * 60_000, async () => {
+// Même version et même chargement que routes/stock-boissons.js et routes/fournitures.js :
+// rechargés dès qu'une saisie y est faite, sur n'importe quel serveur.
+const mouvementsBoissons = () => lireVersionne('stock-boissons', async () => {
   const snap = await db.collection('stock_boissons_mouvements').get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
 
 // Mêmes clés que routes/fournitures.js : partagées, invalidées par ses écritures.
-const fournituresArticles = () => cache.remember('fournitures:articles', 10 * 60_000, async () => {
+const fournituresArticles = () => lireVersionne('fournitures-articles', async () => {
   const snap = await db.collection('fournitures_articles').get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });
-const fournituresMouvements = () => cache.remember('fournitures:mouvements', 5 * 60_000, async () => {
+const fournituresMouvements = () => lireVersionne('fournitures-mouvements', async () => {
   const snap = await db.collection('fournitures_mouvements').get();
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 });

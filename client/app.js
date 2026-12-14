@@ -3848,13 +3848,18 @@ function sbPeriode() {
   return [d.value, f.value];
 }
 
+// Numéro du dernier chargement demandé : une réponse plus ancienne (arrivée en retard après une
+// saisie) ne doit pas remplacer l'état à jour à l'écran.
+let _sbChargement = 0;
 async function loadStockBoissons() {
   const [debut, fin] = sbPeriode();
+  const n = ++_sbChargement;
   const [etat, mouvements] = await Promise.all([
     api(`/api/stock-boissons/etat?debut=${debut}&fin=${fin}`),
     api(`/api/stock-boissons/mouvements?debut=${debut}&fin=${fin}`),
   ]);
-  if (!etat) return;
+  if (n !== _sbChargement) return;
+  if (!etat) { toast('Stock non chargé : vérifiez la connexion puis cliquez sur Afficher', 'error'); return; }
   sbEtat.etat = etat;
   sbEtat.mouvements = mouvements || [];
   const tt = etat.totaux;
@@ -3942,9 +3947,10 @@ function renderMouvementsStock() {
 window.supprimerMouvementStock = async (id) => {
   const ok = await confirmDialog('Supprimer cette saisie ? Le stock sera recalculé sans elle.', { danger: true });
   if (!ok) return;
-  const r = await api(`/api/stock-boissons/mouvements/${id}`, { method: 'DELETE' });
-  if (!r?.message) { toast(r?.error || t('common.error'), 'error'); return; }
-  toast('Saisie supprimée', 'success');
+  const r = await apiEcriture(`/api/stock-boissons/mouvements/${id}`, { method: 'DELETE' });
+  if (r?.queued) return; // hors ligne : partira au retour du réseau (message déjà affiché)
+  if (!r?.message) { toast(r?.error || t('common.error'), 'error'); loadStockBoissons(); return; }
+  toast(r.message, 'success');
   loadStockBoissons();
 };
 
@@ -4019,9 +4025,19 @@ async function enregistrerMouvementStock() {
   if (!body.lignes.length) { toast('Indiquez au moins une quantité', 'warning'); return; }
   const resume = sens === 'comptage' ? `Comptage enregistré : ${body.lignes.length} boisson(s)`
     : `${sens === 'entree' ? 'Entrée' : 'Sortie'} enregistrée : ${body.lignes.reduce((s, l) => s + l.quantite, 0)} bouteille(s)`;
+  // Un seul envoi à la fois : un double clic enregistrait la saisie deux fois.
+  const btn = document.getElementById('btn-sb-enregistrer');
+  if (btn.disabled) return;
+  btn.disabled = true;
   showLoader();
-  const r = await api(`/api/stock-boissons/mouvements${editId ? `/${editId}` : ''}`, { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
-  hideLoader();
+  let r;
+  try {
+    r = await apiEcriture(`/api/stock-boissons/mouvements${editId ? `/${editId}` : ''}`, { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+  } finally {
+    hideLoader();
+    btn.disabled = false;
+  }
+  if (r?.queued) { closeModal('stock-boissons'); return; } // hors ligne : partira au retour du réseau
   if (!r?.id) { toast(r?.error || t('common.error'), 'error'); return; }
   toast(editId ? 'Saisie modifiée' : resume, 'success');
   closeModal('stock-boissons');
@@ -4250,13 +4266,16 @@ function foPeriode() {
   return [d.value, f.value];
 }
 
+let _foChargement = 0; // voir _sbChargement
 async function loadFournitures() {
   const [debut, fin] = foPeriode();
+  const n = ++_foChargement;
   const [etat, mouvements, articles] = await Promise.all([
     api(`/api/fournitures/etat?debut=${debut}&fin=${fin}`),
     api(`/api/fournitures/mouvements?debut=${debut}&fin=${fin}`),
     api('/api/fournitures/articles'),
   ]);
+  if (n !== _foChargement) return;
   if (!etat) return;
   Object.assign(foEtat, { etat, mouvements: mouvements || [], articles: articles || [] });
   document.querySelectorAll('#page-fournitures .fo-admin').forEach(el => { el.style.display = foEstAdmin() ? '' : 'none'; });
@@ -4420,9 +4439,19 @@ async function enregistrerSaisieFourniture() {
       .map(i => ({ articleId: i.dataset.id, quantite: Number(i.value) })),
   };
   if (!body.lignes.length) { toast('Indiquez au moins une quantité', 'warning'); return; }
+  // Un seul envoi à la fois : un double clic enregistrait la saisie deux fois.
+  const btn = document.getElementById('btn-fo-enregistrer');
+  if (btn.disabled) return;
+  btn.disabled = true;
   showLoader();
-  const r = await api(`/api/fournitures/mouvements${editId ? `/${editId}` : ''}`, { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
-  hideLoader();
+  let r;
+  try {
+    r = await apiEcriture(`/api/fournitures/mouvements${editId ? `/${editId}` : ''}`, { method: editId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+  } finally {
+    hideLoader();
+    btn.disabled = false;
+  }
+  if (r?.queued) { closeModal('fournitures'); return; } // hors ligne : partira au retour du réseau
   if (!r?.id) { toast(r?.error || t('common.error'), 'error'); return; }
   closeModal('fournitures');
   toast(editId ? 'Saisie modifiée' : `${FO_TITRES[sens]} enregistré${sens === 'sortie' || sens === 'entree' ? 'e' : ''}`, 'success');
@@ -4440,9 +4469,10 @@ window.modifierSaisieFourniture = (id) => {
 
 window.supprimerSaisieFourniture = async (id) => {
   if (!(await confirmDialog('Supprimer cette saisie ? Le stock sera recalculé sans elle.', { danger: true }))) return;
-  const r = await api(`/api/fournitures/mouvements/${id}`, { method: 'DELETE' });
-  if (!r?.message) { toast(r?.error || t('common.error'), 'error'); return; }
-  toast('Saisie supprimée', 'success');
+  const r = await apiEcriture(`/api/fournitures/mouvements/${id}`, { method: 'DELETE' });
+  if (r?.queued) return; // hors ligne : partira au retour du réseau (message déjà affiché)
+  if (!r?.message) { toast(r?.error || t('common.error'), 'error'); loadFournitures(); return; }
+  toast(r.message, 'success');
   loadFournitures();
 };
 

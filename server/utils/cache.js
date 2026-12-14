@@ -1,5 +1,9 @@
 const _store = new Map();
 const _inflight = new Map();
+// Compteur par clé, augmenté à chaque del() : une lecture partie AVANT une écriture ne doit ni
+// remplir le cache ni servir les demandes arrivées APRÈS (sinon l'écran montre l'ancien état).
+const _gen = new Map();
+const gen = (key) => _gen.get(key) || 0;
 
 function get(key) {
   const e = _store.get(key);
@@ -12,7 +16,7 @@ function set(key, data, ttlMs) {
 }
 
 function del(...keys) {
-  keys.forEach(k => _store.delete(k));
+  keys.forEach(k => { _store.delete(k); _inflight.delete(k); _gen.set(k, gen(k) + 1); });
 }
 
 // Pour les caches indexés par période (ex. `stats:bilan:<debut>:<fin>`) : une écriture
@@ -29,13 +33,14 @@ async function remember(key, ttlMs, loader) {
   const hit = get(key);
   if (hit) return hit;
   if (_inflight.has(key)) return _inflight.get(key);
+  const g = gen(key);
   const p = (async () => {
     try {
       const data = await loader();
-      set(key, data, ttlMs);
+      if (gen(key) === g) set(key, data, ttlMs);
       return data;
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === p) _inflight.delete(key);
     }
   })();
   _inflight.set(key, p);
