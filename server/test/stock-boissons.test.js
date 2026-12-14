@@ -83,3 +83,23 @@ test('comptage du soir : fixe le stock réel, l\'écart avec le stock attendu es
   const j20 = calculerEtat({ boissons, mouvements, debut: '2026-11-20', fin: '2026-11-20' }).lignes.find(l => l.menuItemId === 'coca');
   assert.deepStrictEqual([j20.stockDebut, j20.stockFin], [10, 10]);
 });
+
+test('valorisation par famille : vins (avec champagne), liqueurs, jus, sucreries et bières, eau, puis total', () => {
+  const carte = [
+    { id: 'vin', nom: 'Mouton Cadet', prix: 20000, categorie: 'Boissons' },
+    { id: 'champ', nom: 'Moët Impérial', prix: 60000, categorie: 'Boissons' },
+    { id: 'whisky', nom: 'Chivas 12 ans', prix: 40000, categorie: 'Boissons' },
+    { id: 'coca', nom: 'Coca World', prix: 2000, categorie: 'Boissons' },
+    { id: 'biere', nom: 'Heineken (Bière)', prix: 2500, categorie: 'Boissons' },
+    { id: 'eau', nom: 'Eau Céleste 1,5 L', prix: 1500, categorie: 'Boissons' },
+  ];
+  const mouvements = [{ date: '2026-12-01', sens: 'entree', motif: 'achat', lignes: [
+    { menuItemId: 'vin', quantite: 2 }, { menuItemId: 'champ', quantite: 1 }, { menuItemId: 'whisky', quantite: 1 },
+    { menuItemId: 'coca', quantite: 10 }, { menuItemId: 'biere', quantite: 4 }, { menuItemId: 'eau', quantite: 6 },
+  ] }];
+  const e = calculerEtat({ boissons: carte, mouvements, debut: '2026-12-01', fin: '2026-12-01' });
+  assert.deepStrictEqual(e.parFamille.map(f => [f.famille, f.bouteilles, f.valeurStock]), [
+    ['vins', 3, 100000], ['liqueurs', 1, 40000], ['sucreries-bieres', 14, 30000], ['eau', 6, 9000],
+  ]); // pas de jus en stock : la famille n'apparaît pas
+  assert.strictEqual(e.parFamille.reduce((s, f) => s + f.valeurStock, 0), e.totaux.valeurStock);
+});

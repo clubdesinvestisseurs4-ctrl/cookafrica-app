@@ -2679,6 +2679,8 @@ function printFacture() {
 // type choisi est classée d'après son nom par le serveur.
 const TYPES_BOISSON = ['eau', 'jus', 'soda', 'biere', 'vin', 'champagne', 'spiritueux', 'chaud', 'autre'];
 const labelTypeBoisson = (type) => t(`boissons.type.${type}`);
+// Familles de la valorisation du stock (server/utils/stockBoissons.js, FAMILLES_BOISSON).
+const labelFamilleBoisson = (famille) => t(`boissons.famille.${famille}`);
 
 // Le choix du type n'a de sens que pour une boisson : affiché seulement pour cette catégorie.
 function syncChampTypeBoisson() {
@@ -3860,6 +3862,15 @@ async function loadStockBoissons() {
   document.getElementById('sb-bouteilles').textContent = `${tt.bouteillesEnStock} bouteille(s) en stock, au prix de vente du menu`;
   document.getElementById('sb-valeur-achat').textContent = tt.valeurAchat
     ? `Au prix d'achat : ${fmt(tt.valeurAchat)}${tt.sansPrixAchat ? ` (${tt.sansPrixAchat} boisson(s) sans prix d'achat saisi)` : ''}` : '';
+  const familles = etat.parFamille || [];
+  const achat = (f) => f.valeurAchat ? `${fmt(f.valeurAchat)}${f.sansPrixAchat ? ` <small>(${f.sansPrixAchat} sans prix)</small>` : ''}` : '—';
+  document.getElementById('sb-familles').innerHTML = familles.length ? `
+    ${familles.map(f => `<tr><td data-label="Famille">${escapeHtml(labelFamilleBoisson(f.famille))}</td>
+      <td data-label="En stock">${f.bouteilles}</td><td data-label="Au prix de vente">${fmt(f.valeurStock)}</td>
+      <td data-label="Au prix d'achat">${achat(f)}</td></tr>`).join('')}
+    <tr style="font-weight:700"><td data-label="Famille">Total</td><td data-label="En stock">${tt.bouteillesEnStock}</td>
+      <td data-label="Au prix de vente">${fmt(tt.valeurStock)}</td><td data-label="Au prix d'achat">${achat(tt)}</td></tr>`
+    : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted)">Aucune boisson en stock</td></tr>';
   const rouge = 'var(--danger)', vert = 'var(--success, #15803d)';
   document.getElementById('sb-controle').innerHTML = `
     <li><span>Entrées (livraisons)</span><strong>${tt.entrees}</strong></li>
@@ -4054,9 +4065,9 @@ async function exportStockBoissonsCSV() {
     ['Casse, offerts, pertes', tt.sortiesAutres],
     ['Écart aux comptages (manquantes)', tt.ecart],
     [],
-    ['PAR TYPE DE BOISSON'],
-    ['Type', 'Références', 'En stock', `Valeur prix de vente (${devise})`, `Valeur prix d'achat (${devise})`],
-    ...(e.parType || []).filter(p => p.bouteilles || p.valeurStock).map(p => [labelTypeBoisson(p.type), p.references, p.bouteilles, p.valeurStock, p.valeurAchat]),
+    ['VALORISATION PAR FAMILLE'],
+    ['Famille', 'Références', 'En stock', `Valeur prix de vente (${devise})`, `Valeur prix d'achat (${devise})`],
+    ...(e.parFamille || []).filter(p => p.bouteilles || p.valeurStock).map(p => [labelFamilleBoisson(p.famille), p.references, p.bouteilles, p.valeurStock, p.valeurAchat]),
     ['Total', '', tt.bouteillesEnStock, tt.valeurStock, tt.valeurAchat],
     [],
     ['DÉTAIL PAR BOISSON'],
@@ -4087,7 +4098,7 @@ async function exportStockBoissonsPDF() {
   const nv = (v) => (v === null || v === undefined ? '—' : n(v));
   const devise = SITE.currency.label;
   const groupes = sbLignesExport();
-  const parType = (e.parType || []).filter(p => p.bouteilles || p.valeurStock);
+  const parFamille = (e.parFamille || []).filter(p => p.bouteilles || p.valeurStock);
 
   const resume = `
     <table class="etroit point">
@@ -4108,10 +4119,10 @@ async function exportStockBoissonsPDF() {
     </table>`;
 
   const types = `
-    <h2>2. Par type de boisson</h2>
+    <h2>2. Valorisation par famille</h2>
     <table class="etroit">
-      <thead><tr><th>Type</th><th class="n">En stock</th><th class="n">Valeur prix de vente</th><th class="n">Valeur prix d'achat</th></tr></thead>
-      <tbody>${parType.map(p => `<tr><td>${esc(labelTypeBoisson(p.type))}</td><td class="n">${n(p.bouteilles)}</td>
+      <thead><tr><th>Famille</th><th class="n">En stock</th><th class="n">Valeur prix de vente</th><th class="n">Valeur prix d'achat</th></tr></thead>
+      <tbody>${parFamille.map(p => `<tr><td>${esc(labelFamilleBoisson(p.famille))}</td><td class="n">${n(p.bouteilles)}</td>
         <td class="n">${n(p.valeurStock)}</td><td class="n">${n(p.valeurAchat)}</td></tr>`).join('')
         || '<tr><td colspan="4" class="vide">Aucun stock</td></tr>'}</tbody>
       <tfoot><tr><td>Total</td><td class="n">${n(tt.bouteillesEnStock)}</td><td class="n">${n(tt.valeurStock)}</td><td class="n">${n(tt.valeurAchat)}</td></tr></tfoot>
@@ -5016,11 +5027,11 @@ const RT_ONGLETS = {
       <tfoot><tr><td>Total</td><td class="n">${rtN(types.reduce((s, x) => s + x.quantite, 0))}</td><td class="n">${rtN(b.ca)}</td><td class="n">${rtN(b.cout)}</td><td class="n">${rtN(b.marge)}</td><td class="n">${rtPct(b.margePct)}</td></tr></tfoot>
       </table></div>` : rtVide('Aucune boisson vendue sur la période.'),
       `Cliquez sur un type pour voir chaque boisson.${b.caSansCout ? ` * ${fmt(b.caSansCout)} de ventes sans prix d'achat : <a href="#" onclick="ouvrirPrixAchat(true);return false">renseigner les prix</a>.` : ''}`);
-    if (r.stock?.parType?.length) {
+    if (r.stock?.parFamille?.length) {
       const st = r.stock;
       html += rtBloc(`Stock au ${fmtDateOnly(r.fin)}`, `<div class="table-wrapper"><table class="data-table compact-table">
-        <thead><tr><th>Type</th><th class="n">Bouteilles</th><th class="n">Valeur à l'achat</th><th class="n">Valeur à la vente</th></tr></thead>
-        <tbody>${st.parType.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelTypeBoisson(p.type))}</td><td class="n">${rtN(p.bouteilles)}</td>
+        <thead><tr><th>Famille</th><th class="n">Bouteilles</th><th class="n">Valeur à l'achat</th><th class="n">Valeur à la vente</th></tr></thead>
+        <tbody>${st.parFamille.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelFamilleBoisson(p.famille))}</td><td class="n">${rtN(p.bouteilles)}</td>
           <td class="n">${rtN(p.valeurAchat)}</td><td class="n">${rtN(p.valeurStock)}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td>Total</td><td class="n">${rtN(st.totaux.bouteillesEnStock)}</td><td class="n">${rtN(st.totaux.valeurAchat)}</td><td class="n">${rtN(st.totaux.valeurStock)}</td></tr></tfoot>
         </table></div>`, st.totaux.sansPrixAchat ? `* ${st.totaux.sansPrixAchat} boisson(s) en stock sans prix d'achat.` : '');
@@ -5128,10 +5139,10 @@ function exportRentabiliteCSV() {
   rows.push(['Type', 'Boisson', 'Vendues', 'Recettes', 'Prix d\'achat', 'Coût', 'Marge']);
   r.boissons.types.forEach(ty => ty.articles.forEach(a => rows.push([labelTypeBoisson(ty.type), a.nom, a.quantite, a.ca, a.prixAchat ?? '', a.cout, a.marge ?? ''])));
 
-  if (r.stock?.parType?.length) {
+  if (r.stock?.parFamille?.length) {
     section(`Stock de boissons au ${r.fin}`);
-    rows.push(['Type', 'Bouteilles', 'Valeur au prix d\'achat', 'Valeur au prix de vente']);
-    r.stock.parType.forEach(p => rows.push([labelTypeBoisson(p.type), p.bouteilles, p.valeurAchat, p.valeurStock]));
+    rows.push(['Famille', 'Bouteilles', 'Valeur au prix d\'achat', 'Valeur au prix de vente']);
+    r.stock.parFamille.forEach(p => rows.push([labelFamilleBoisson(p.famille), p.bouteilles, p.valeurAchat, p.valeurStock]));
   }
   section('Dépenses par poste');
   rows.push(['Poste', 'Famille', 'Nombre', 'Montant', '% des dépenses', '% des recettes']);
@@ -5192,8 +5203,8 @@ function exportRentabilitePDF() {
       <div><h2>3. Boissons par type</h2><table><thead><tr><th>Type</th><th class="n">Qté</th><th class="n">Recettes</th><th class="n">Coût</th><th class="n">Marge</th><th class="n">%</th></tr></thead><tbody>
         ${r.boissons.types.map(ty => `<tr><td>${e(labelTypeBoisson(ty.type))}</td><td class="n">${n(ty.quantite)}</td><td class="n">${n(ty.ca)}</td><td class="n">${n(ty.cout)}</td><td class="n">${n(ty.marge)}</td><td class="n">${rtPct(ty.margePct)}</td></tr>`).join('') || '<tr><td colspan="6" class="vide">Aucune</td></tr>'}
       </tbody></table>
-      ${r.stock?.parType?.length ? `<h3>Stock au ${e(fmtDateOnly(r.fin))}</h3><table><thead><tr><th>Type</th><th class="n">Bout.</th><th class="n">Au coût</th><th class="n">À la vente</th></tr></thead><tbody>
-        ${r.stock.parType.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelTypeBoisson(p.type))}</td><td class="n">${n(p.bouteilles)}</td><td class="n">${n(p.valeurAchat)}</td><td class="n">${n(p.valeurStock)}</td></tr>`).join('')}
+      ${r.stock?.parFamille?.length ? `<h3>Stock au ${e(fmtDateOnly(r.fin))}</h3><table><thead><tr><th>Famille</th><th class="n">Bout.</th><th class="n">Au coût</th><th class="n">À la vente</th></tr></thead><tbody>
+        ${r.stock.parFamille.filter(p => p.bouteilles).map(p => `<tr><td>${e(labelFamilleBoisson(p.famille))}</td><td class="n">${n(p.bouteilles)}</td><td class="n">${n(p.valeurAchat)}</td><td class="n">${n(p.valeurStock)}</td></tr>`).join('')}
         <tr class="tot"><td>Total</td><td class="n">${n(r.stock.totaux.bouteillesEnStock)}</td><td class="n">${n(r.stock.totaux.valeurAchat)}</td><td class="n">${n(r.stock.totaux.valeurStock)}</td></tr></tbody></table>` : ''}</div>
       <div><h2>4. Où va l'argent</h2><table><thead><tr><th>Poste</th><th class="n">Montant</th><th class="n">% dép.</th><th class="n">% rec.</th></tr></thead><tbody>
         ${r.depenses.parCategorie.map(x => `<tr><td>${e(labelCategorieDepense(x.categorie))}</td><td class="n">${n(x.montant)}</td><td class="n">${rtPct(x.pctDepenses)}</td><td class="n">${rtPct(x.pctRecettes)}</td></tr>`).join('') || '<tr><td colspan="4" class="vide">Aucune dépense</td></tr>'}

@@ -16,6 +16,17 @@
 
 const { TYPES_BOISSON, typeDeMenu } = require('./typesBoisson');
 
+// Familles de la valorisation, dans l'ordre d'affichage. Le champagne va avec les vins ; les
+// boissons chaudes et les non classées dans « autres ».
+const FAMILLES_BOISSON = [
+  { famille: 'vins', types: ['vin', 'champagne'] },
+  { famille: 'liqueurs', types: ['spiritueux'] },
+  { famille: 'jus', types: ['jus'] },
+  { famille: 'sucreries-bieres', types: ['soda', 'biere'] },
+  { famille: 'eau', types: ['eau'] },
+  { famille: 'autres', types: ['chaud', 'autre'] },
+];
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MOTIFS = {
   entree: ['achat', 'correction'],
@@ -138,10 +149,20 @@ function calculerEtat({ boissons, mouvements, debut, fin }) {
     };
   }).filter(t => t.references);
 
+  // Valorisation par famille (demande du 2026-12-14) : ce qu'il reste à vendre dans chaque
+  // rayon — vins, liqueurs, jus, sucreries et bières, eau — puis le total.
+  const parFamille = FAMILLES_BOISSON.map(({ famille, types }) => {
+    const ts = parType.filter(p => types.includes(p.type));
+    const s = (k) => ts.reduce((n, p) => n + p[k], 0);
+    return { famille, types, references: s('references'), bouteilles: s('bouteilles'), valeurStock: s('valeurStock'),
+      valeurAchat: s('valeurAchat'), sansPrixAchat: s('sansPrixAchat') };
+  }).filter(f => f.references);
+
   return {
     debut, fin,
     lignes: resultat,
     parType,
+    parFamille,
     totaux: {
       bouteillesEnStock: resultat.reduce((s, r) => s + Math.max(0, r.stockFin), 0),
       valeurStock: somme('valeurStock'),
@@ -159,4 +180,4 @@ function calculerEtat({ boissons, mouvements, debut, fin }) {
   };
 }
 
-module.exports = { MOTIFS, validerMouvement, calculerEtat };
+module.exports = { MOTIFS, FAMILLES_BOISSON, validerMouvement, calculerEtat };

@@ -394,7 +394,7 @@ function computeRentabilite({ factures, menu, depenses, mouvementsBoissons, vers
     versements: { liste: listeVersements, total: totalVerse, nb: listeVersements.length },
     caisse,
     parJour: joursListe,
-    stock: etatStock ? { parType: etatStock.parType, totaux: etatStock.totaux } : null,
+    stock: etatStock ? { parType: etatStock.parType, parFamille: etatStock.parFamille, totaux: etatStock.totaux } : null,
   };
   result.pistes = pistesEconomie(result);
   return result;
